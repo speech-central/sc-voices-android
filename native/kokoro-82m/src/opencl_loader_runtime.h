@@ -125,6 +125,13 @@ static Driver& driver() {
                 if (!lookup(candidate, name)) { missing = name; break; }
             }
             auto platforms = reinterpret_cast<decltype(&clGetPlatformIDs)>(lookup(candidate, "clGetPlatformIDs"));
+            if (const char* diagnostic = std::getenv("NNOPT_DIAGNOSTICS"); diagnostic && diagnostic[0] == '1') {
+                Dl_info origin {};
+                if (platforms && dladdr(reinterpret_cast<void*>(platforms), &origin))
+                    fprintf(stderr, "KOKORO_OPENCL symbol=clGetPlatformIDs provider=%s origin=%s\n",
+                            path, origin.dli_fname ? origin.dli_fname : "unknown");
+                fprintf(stderr, "KOKORO_OPENCL enumeration_begin provider=%s\n", path);
+            }
             cl_uint count = 0;
             cl_int status = CL_INVALID_OPERATION;
             if (!missing && platforms && platforms != &clGetPlatformIDs) {

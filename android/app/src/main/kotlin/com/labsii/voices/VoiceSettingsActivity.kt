@@ -72,8 +72,9 @@ class VoiceSettingsActivity : Activity() {
             }, params(20))
         } else {
             val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-            addVoiceGroup(group, "English (United States)", voices.filter { it.locale == Locale.US }, selected)
-            addVoiceGroup(group, "English (United Kingdom)", voices.filter { it.locale == Locale.UK }, selected)
+            voices.groupBy { it.locale }.forEach { (locale, groupVoices) ->
+                addVoiceGroup(group, locale.getDisplayName(Locale.ENGLISH), groupVoices, selected)
+            }
             root.addView(group, params(16))
             group.setOnCheckedChangeListener { _, checkedId ->
                 val voiceId = group.findViewById<RadioButton>(checkedId)?.tag as? String

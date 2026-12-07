@@ -17,6 +17,8 @@ fail() { echo "prepare_assets: $*" >&2; exit 1; }
 [[ -f "$BIN" ]] || fail "missing $BIN; run native/kokoro-82m/scripts/build.sh first"
 [[ -f "$BUILD_DIR/libkokoro_opencl.so" ]] || fail "portable OpenCL loader missing; rebuild the native runtime"
 
+[[ -f "$BUILD_DIR/libkokoro_service.so" ]] || fail "Android service runtime missing; rebuild the native runtime"
+
 CLBLAST=""
 for candidate in \
     "$BUILD_DIR/_deps/clblast-build/libclblast.so" \
@@ -37,6 +39,7 @@ mkdir -p "$JNI_DIR" "$ASSET_DIR/kernels" "$ASSET_DIR/assets"
 install -m 0755 "$BIN" "$JNI_DIR/libkokoro.so"
 install -m 0755 "$CLBLAST" "$JNI_DIR/libclblast.so"
 install -m 0755 "$BUILD_DIR/libkokoro_opencl.so" "$JNI_DIR/libkokoro_opencl.so"
+install -m 0755 "$BUILD_DIR/libkokoro_service.so" "$JNI_DIR/libkokoro_service.so"
 cp "$MODEL_DIR/kernels/"*.cl "$ASSET_DIR/kernels/"
 cp "$MODEL_DIR/assets/phoneme_vocab.tsv" "$ASSET_DIR/assets/phoneme_vocab.tsv"
 

@@ -21,15 +21,9 @@ class CheckTtsDataActivity : Activity() {
         // (for example eng-USA), not Locale.toLanguageTag() values such as
         // en-US. Some Android builds tolerate BCP-47 while others reject the
         // complete result, so expose the legacy language plus country forms.
-        val available = arrayListOf<String>()
-        if (voices.isNotEmpty()) available += "eng"
-        if (voices.any { it.locale.country.equals("US", ignoreCase = true) }) available += "eng-USA"
-        if (voices.any { it.locale.country.equals("GB", ignoreCase = true) }) available += "eng-GBR"
-        val unavailable = if (voices.isEmpty()) {
-            arrayListOf("eng")
-        } else {
-            arrayListOf()
-        }
+        fun tags(locale: java.util.Locale) = listOf(locale.isO3Language, "${locale.isO3Language}-${locale.isO3Country}")
+        val available = ArrayList(voices.flatMap { tags(it.locale) }.distinct())
+        val unavailable = ArrayList(com.labsii.voices.runner.KokoroVoices.all.flatMap { tags(it.locale) }.distinct() - available.toSet())
         val data = Intent().apply {
             putStringArrayListExtra(TextToSpeech.Engine.EXTRA_AVAILABLE_VOICES, available)
             putStringArrayListExtra(TextToSpeech.Engine.EXTRA_UNAVAILABLE_VOICES, unavailable)

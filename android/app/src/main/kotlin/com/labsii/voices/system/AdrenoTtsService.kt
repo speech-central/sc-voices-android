@@ -26,6 +26,8 @@ import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.KokoroPitch
 import com.labsii.voices.runner.KokoroSession
 import com.labsii.voices.settings.AppSettings
+import com.labsii.voices.runner.KokoroWorkerMode
+import com.labsii.voices.runner.KokoroTestCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -40,6 +42,7 @@ import java.util.concurrent.locks.ReentrantLock
 /** Android system TTS facade for the Adreno Kokoro-82M runtime. */
 class AdrenoTtsService : TextToSpeechService() {
     private lateinit var catalog: InstalledKokoroVoiceCatalog
+    @Volatile private var workerMode = KokoroWorkerMode.EXECUTABLE
     private lateinit var session: KokoroSession
     private lateinit var settings: AppSettings
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,10 +71,10 @@ class AdrenoTtsService : TextToSpeechService() {
         catalog = InstalledKokoroVoiceCatalog(applicationContext)
         settings = AppSettings(applicationContext)
         defaultVoiceId = runCatching {
-            runBlocking(Dispatchers.IO) { settings.snapshot().defaultVoiceId }
+            runBlocking(Dispatchers.IO) { settings.snapshot().also { workerMode = it.workerMode }.defaultVoiceId }
         }.getOrDefault(AppSettings.DEFAULT_VOICE_ID)
         serviceScope.launch {
-            settings.snapshots.collect { defaultVoiceId = it.defaultVoiceId }
+            settings.snapshots.collect { defaultVoiceId = it.defaultVoiceId; workerMode = it.workerMode }
         }
         session = KokoroSession(applicationContext, diagnosticsEnabled = BuildConfig.DEBUG)
         powerManager = getSystemService(PowerManager::class.java)
@@ -140,7 +143,7 @@ class AdrenoTtsService : TextToSpeechService() {
         val installed = catalog.installed()
         return DefaultVoicePolicy.select(
             requested = null,
-            preferred = defaultVoiceId,
+            preferred = installed.firstOrNull { it.id == defaultVoiceId && it.locale.language == languageFallback.locale.language }?.id,
             languageFallback = languageFallback.voiceName,
             available = installed.mapTo(hashSetOf()) { it.voiceName },
         )
@@ -167,6 +170,7 @@ class AdrenoTtsService : TextToSpeechService() {
         var callbackStarted = false
         var callbackFinished = false
         var chunkIndex = 0
+        var testSynthesisFailed = false
         var chunkCount = 0
         val debug = if (BuildConfig.DEBUG) KokoroSession.DebugTiming() else null
         var textChars = 0
@@ -180,7 +184,9 @@ class AdrenoTtsService : TextToSpeechService() {
         try {
             val requestStageMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
             if (BuildConfig.DEBUG) Log.i(TAG, "KOKORO_PREP stage=begin_request elapsedRealtimeMs=$requestStageMs")
-            val current = session.beginRequest()
+            val capture = KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))
+            capture?.entered = true
+            val current = session.beginRequest(capture?.mode ?: workerMode, capture?.let { { line -> it.add(line) } })
             state = current
             activeRequest = current
             val voiceStageMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
@@ -192,7 +198,7 @@ class AdrenoTtsService : TextToSpeechService() {
             val languageFallback = catalog.findForLanguage(request.language, request.country)?.voiceName
             val selectedVoice = DefaultVoicePolicy.select(
                 requested = request.voiceName,
-                preferred = defaultVoiceId,
+                preferred = installed.firstOrNull { it.id == defaultVoiceId && (request.language.isNullOrBlank() || it.locale.language == installed.firstOrNull { v -> v.voiceName == languageFallback }?.locale?.language) }?.id,
                 languageFallback = languageFallback,
                 available = installed.mapTo(hashSetOf()) { it.voiceName },
             )
@@ -333,6 +339,7 @@ class AdrenoTtsService : TextToSpeechService() {
             // A timeout, dead pipe, or rejected chunk can leave the framed
             // native stream out of sync. Normal cancellation does not throw;
             // failures do, and require a clean process on the next request.
+            testSynthesisFailed = true
             state?.let { session.failRequest(it) }
             if (state?.cancelled?.get() != true) {
                 Log.e(TAG, "Kokoro system synthesis failed id=${state?.id}, " +
@@ -363,6 +370,11 @@ class AdrenoTtsService : TextToSpeechService() {
             }
             logPowerState("request_end", state?.id)
             state?.let { session.finishRequest(it) }
+            KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))?.let { capture ->
+                val retired = !testSynthesisFailed || runBlocking { session.awaitTestRetirement() }
+                capture.add("KOKORO_TEST failure=$testSynthesisFailed retirementConfirmed=$retired")
+                if (retired) capture.finished.complete(Unit)
+            }
             if (activeRequest === state) {
                 activeRequest = null
             }

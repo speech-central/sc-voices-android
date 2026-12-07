@@ -7,8 +7,7 @@ OpenCL runtime from [a8nova/adreno-llms](https://github.com/a8nova/adreno-llms).
 The Android `TextToSpeechService` integration is based on the architecture of
 [VoxSherpa TTS](https://github.com/CodeBySonu95/VoxSherpa-TTS).
 
-This Kokoro-first release automatically installs **28 English voices**
-(20 US and 8 UK) at 24 kHz, with Heart as the default.
+SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
 The application and Android TTS engine use the short display name **SC Kokoro**.
 
@@ -16,7 +15,7 @@ The application and Android TTS engine use the short display name **SC Kokoro**.
 0.98–1.02 bypass processing. Default pitch keeps the original audio.
 See [pitch listening checks](docs/PITCH_TESTING.md).
 
-Package ID: `com.labsii.voices`. Version: **0.6.32 (50)**.
+Package ID: `com.labsii.voices`. Version: **0.6.38 (58)**.
 
 Requires **Android 11 (API 30)** or newer, matching Speech Central, and an
 ARM64-capable Android system. This is a distribution baseline, not a guarantee
@@ -34,6 +33,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for fixes and validation limits.
 - Android system `TextToSpeechService` and voice-discovery endpoints
 - Automatic, resumable first-run Kokoro download with progress and retry
 - Confirmation before metered downloads, including a switch away from unmetered Wi-Fi
+- Automatic runtime selection: a failed compatibility test can retry in a private Android service. The working choice is saved.
 - A persistent native `--serve-stream` process for warm synthesis
 - Framed 16-bit PCM delivery to any Android TTS client
 - Native Kokoro speech-rate control from Android synthesis requests (0.5x-2.0x)
@@ -51,8 +51,8 @@ On first launch the app downloads about **179 MB** from the public,
 revision-pinned `a8nova/adreno-llms-weights` repository:
 
 - Kokoro fp16 weights and metadata
-- all 28 published US and UK English voice packs
-- the English eSpeak NG data pack
+- all 41 voice files
+- the corresponding eSpeak NG pronunciation data
 
 Partial files remain in private app storage and resume on the next launch.
 On a metered connection, including most mobile-data connections, choose

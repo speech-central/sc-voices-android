@@ -31,6 +31,9 @@ import com.labsii.voices.runner.KokoroDeviceProbe
 import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.KokoroSelfTest
 import com.labsii.voices.settings.AppSettings
+import com.labsii.voices.runner.KokoroWorkerMode
+import com.labsii.voices.runner.KokoroTestCapture
+import com.labsii.voices.runner.KokoroRuntimeSelection
 import com.labsii.voices.system.InstalledKokoroVoiceCatalog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
@@ -62,6 +65,7 @@ class MainActivity : Activity() {
     private lateinit var experienceDetailView: TextView
     private lateinit var defaultVoiceView: TextView
 
+    private var workerMode = KokoroWorkerMode.EXECUTABLE
     private var detectedRenderer: String? = null
     private var onboardingComplete = false
     private var selfTestPassed = false
@@ -81,6 +85,7 @@ class MainActivity : Activity() {
         statusView.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         scope.launch {
             val saved = settings.snapshot()
+            workerMode = saved.workerMode
             onboardingComplete = saved.onboardingComplete
             detectedRenderer = saved.testedRenderer
             selfTestPassed = saved.testedGeneration == testGeneration()
@@ -223,7 +228,7 @@ class MainActivity : Activity() {
         addView(card(matchParams()) { cardContent ->
             cardContent.addView(sectionTitle("Kokoro is ready"))
             cardContent.addView(bodyText(
-                "All 28 English voices are installed. SC Kokoro is ready to use as an Android text-to-speech engine.",
+                "All 41 voices in six languages are installed. SC Kokoro is ready to use as an Android text-to-speech engine.",
             ))
         })
         addView(defaultVoiceCard(), matchParams(top = 16))
@@ -261,16 +266,11 @@ class MainActivity : Activity() {
         if (!::defaultVoiceView.isInitialized) return
         scope.launch {
             val selected = settings.snapshot().defaultVoiceId
-            val voice = InstalledKokoroVoiceCatalog(applicationContext).findByVoiceName(selected)
+            val voice = InstalledKokoroVoiceCatalog(applicationContext).findByVoiceName(selected) ?: InstalledKokoroVoiceCatalog(applicationContext).preferred()
             defaultVoiceView.text = if (voice == null) {
                 "Heart — English (United States)"
             } else {
-                val region = if (voice.locale == Locale.UK) {
-                    "English (United Kingdom)"
-                } else {
-                    "English (United States)"
-                }
-                "${voice.displayName.removePrefix("Kokoro ")} — $region"
+                "${voice.displayName.removePrefix("Kokoro ")} — ${voice.locale.getDisplayName(Locale.ENGLISH)}"
             }
         }
     }
@@ -454,6 +454,16 @@ class MainActivity : Activity() {
                 if (!meteredPromptShown) confirmMeteredDownload(state.remainingBytes)
             }
             KokoroModelManager.State.Ready -> {
+                val installed = InstalledKokoroVoiceCatalog(applicationContext).installed()
+                installed.firstOrNull()?.let { first ->
+                    val locales = android.content.res.Resources.getSystem().configuration.locales
+                    val preferredLocale = (0 until locales.size()).map { locales[it] }.firstOrNull { loc -> installed.any { it.locale.language == loc.language } }
+                    val initial = if (onboardingComplete || preferredLocale == null) first else
+                        installed.firstOrNull { it.id == "bf_emma" && preferredLocale.language == "en" && preferredLocale.country == "GB" }
+                        ?: installed.firstOrNull { it.locale.language == preferredLocale.language } ?: first
+                    settings.initializeDefaultVoice(initial.id)
+                }
+                refreshDefaultVoice()
                 if (!selfTestPassed) {
                     if (testingDevice) return
                     testingDevice = true
@@ -465,34 +475,58 @@ class MainActivity : Activity() {
                     progressBar.visibility = View.VISIBLE
                     progressBar.isIndeterminate = true
                     retryButton.visibility = View.GONE
-                    var probe: KokoroDeviceProbe.Result? = null
                     try {
-                        probe = KokoroDeviceProbe.probe(applicationContext)
-                        detectedRenderer = probe.renderer
-                        // A lightweight probe failure must not prevent a real attempt.
-                        KokoroSelfTest.run(applicationContext)
-                        selfTestPassed = true
-                        settings.saveDeviceTest(testGeneration(), detectedRenderer)
-                    } catch (failure: Exception) {
-                        if (failure is CancellationException && failure !is TimeoutCancellationException) throw failure
-                        diagnosticText = listOfNotNull(
+                        val attempts = KokoroRuntimeSelection.test(true, workerMode) { mode ->
+                            statusView.text = if (mode == KokoroWorkerMode.EXECUTABLE)
+                                "Testing the standard runtime…" else "Testing Android-service compatibility…"
+                            val capture = KokoroTestCapture.begin(mode)
+                            var failure: Exception? = null
+                            try {
+                                try { KokoroSelfTest.run(applicationContext, capture) }
+                                catch (problem: Exception) {
+                                    if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
+                                    failure = problem
+                                }
+                                val renderer = capture.renderer
+                                val safe = failure != null && failure !is KokoroSelfTest.Interrupted &&
+                                    capture.entered && capture.finished.isCompleted
+                                KokoroRuntimeSelection.Attempt(mode, failure == null, safe, renderer,
+                                    "Runtime: ${mode.id}\nReal synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
+                                        "Own TTS service entered: ${capture.entered}; request finished: ${capture.finished.isCompleted}\n" +
+                                        "Fallback eligible: $safe\n" + capture.report())
+                            } finally { KokoroTestCapture.end(capture) }
+                        }
+                        val passed = attempts.lastOrNull { it.passed }
+                        diagnosticText = listOf(
                             "SC Kokoro ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             "Device: ${Build.MANUFACTURER} ${Build.MODEL}; Android ${Build.VERSION.RELEASE}",
                             "Build: ${Build.FINGERPRINT}",
-                            "Renderer: ${probe?.renderer ?: "not detected"}",
-                            "Synthesis: ${failure.message ?: failure.javaClass.simpleName}",
-                            probe?.reason,
-                            probe?.diagnostics,
+                            "Selection: automatic; NDK: 30.0.16248370",
+                            "Successful runtime: ${passed?.mode?.id ?: "none"}",
+                            "Native implementation: modified adreno-llms; upstream fault not established.",
+                            attempts.joinToString("\n\n--- Next attempt ---\n\n") { it.report },
                         ).joinToString("\n")
-                        showDownloadAction(
-                            "Speech test did not complete",
-                            "Models are installed, but speech could not be verified. " +
-                                (probe?.reason ?: failure.message ?: "The engine did not complete the test.") +
-                                " You can retry without downloading again. Installed voices remain available to other apps.",
-                            "Retry device test",
-                        ) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
+                        if (passed == null) {
+                            showDownloadAction("Speech test did not complete",
+                                "Models are installed and voices remain available to other apps. " +
+                                    (if (attempts.size == 2) "Both runtimes failed. " else "No working runtime was confirmed. ") +
+                                    "Stop other playback before retrying. Copy diagnostics for details.",
+                                "Retry device test") { scope.launch { renderState(KokoroModelManager.State.Ready) } }
+                            diagnosticsButton.visibility = View.VISIBLE
+                            alternativeEngineCard.visibility = View.VISIBLE
+                            return
+                        }
+                        val generation = testGeneration(passed.mode)
+                        settings.saveDeviceTest(generation, passed.renderer, passed.mode)
+                        workerMode = passed.mode
+                        detectedRenderer = passed.renderer
+                        selfTestPassed = true
+                    } catch (failure: Exception) {
+                        if (failure is CancellationException) throw failure
+                        diagnosticText += "\nSelection could not be completed: $failure"
+                        showDownloadAction("Could not save device test", "Please retry. ${failure.message ?: "Settings are unavailable."}",
+                            "Retry device test") { scope.launch { renderState(KokoroModelManager.State.Ready) } }
                         diagnosticsButton.visibility = View.VISIBLE
-                        alternativeEngineCard.visibility = View.VISIBLE
                         return
                     } finally {
                         testingDevice = false
@@ -540,8 +574,8 @@ class MainActivity : Activity() {
         refreshBackgroundReading()
     }
 
-    private fun testGeneration(): String =
-        "${BuildConfig.VERSION_NAME}:${packageManager.getPackageInfo(packageName, 0).lastUpdateTime}:${Build.FINGERPRINT}"
+    private fun testGeneration(mode: KokoroWorkerMode = workerMode): String =
+        "auto:${mode.id}:${BuildConfig.VERSION_NAME}:${packageManager.getPackageInfo(packageName, 0).lastUpdateTime}:${Build.FINGERPRINT}"
 
     private fun openSpeechCentral() {
         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SPEECH_CENTRAL_URL)))

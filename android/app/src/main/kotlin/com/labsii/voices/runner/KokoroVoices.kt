@@ -53,5 +53,27 @@ internal object KokoroVoices {
         KokoroVoiceSpec("bm_fable", "Fable", Locale.UK, "en-gb", "f889083196807b4adb15e9204252165f503b8d33d3982e681c52443c49d798f1"),
         KokoroVoiceSpec("bm_george", "George", Locale.UK, "en-gb", "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc"),
         KokoroVoiceSpec("bm_lewis", "Lewis", Locale.UK, "en-gb", "b8f671cef828c30e66fdf0b0756a76bba58f6bb3398cbbf27058642acbcedb97"),
+        KokoroVoiceSpec("ef_dora", "Dora", Locale.forLanguageTag("es-ES"), "es", "f66ec66bd295acb18372e37008533a9a3228483ccd294e7538d5d9294ac9a532"),
+        KokoroVoiceSpec("em_alex", "Alex", Locale.forLanguageTag("es-ES"), "es", "27809e9eafdcbcfff90a3016c697568676531de2a2c39cee29c96c7bd6b83e95"),
+        KokoroVoiceSpec("em_santa", "Santa", Locale.forLanguageTag("es-ES"), "es", "ad43b774e1ca24d05c6161297d8aeb770ac3d29bb95daf516727af5f7d543683"),
+        KokoroVoiceSpec("hf_alpha", "Alpha", Locale.forLanguageTag("hi-IN"), "hi", "040be6a4425411cc01fda5fd06693c76bfa78572632852bc8cda9c99232ffb56"),
+        KokoroVoiceSpec("hf_beta", "Beta", Locale.forLanguageTag("hi-IN"), "hi", "cd83ae0bb9b2e4e4fb92b4973bd8d1822ca0036d3c498bf4fc89aa8e33917cc7"),
+        KokoroVoiceSpec("hm_omega", "Omega", Locale.forLanguageTag("hi-IN"), "hi", "b02d9222d9ed00ce26b302173a862c2c93f96cc40b5c422b8d14910b9ff34137"),
+        KokoroVoiceSpec("hm_psi", "Psi", Locale.forLanguageTag("hi-IN"), "hi", "644daf88ba8aeb7bd08950bbdcd4453bb280864e49dc4df93fabc6be32e03f37"),
+        KokoroVoiceSpec("if_sara", "Sara", Locale.forLanguageTag("it-IT"), "it", "409b69248798fcdc2542330c76953d230710f19b057e59cb82fdc3c4cf71265c"),
+        KokoroVoiceSpec("im_nicola", "Nicola", Locale.forLanguageTag("it-IT"), "it", "bc578e510d52a96d6940d46f12e96d7b3df00905dbea075113226d100e6e1ab0"),
+        KokoroVoiceSpec("pf_dora", "Dora", Locale.forLanguageTag("pt-BR"), "pt-BR", "3da7b5b2d91847ebf5646f57631af6ececae3c29a89cd300f06edf9aa6cfe9ee"),
+        KokoroVoiceSpec("pm_alex", "Alex", Locale.forLanguageTag("pt-BR"), "pt-BR", "0175c753f59c54e7fd5a995bedef0c5ff2fb67e0043dd3dcb2ae74ec2acbeb2a"),
+        KokoroVoiceSpec("pm_santa", "Santa", Locale.forLanguageTag("pt-BR"), "pt-BR", "8b012db3185778afe2e45a62cbad69db73021774fe68dda634bcc748a982eede"),
+        KokoroVoiceSpec("ff_siwis", "Siwis", Locale.FRANCE, "fr", "a35f5675ad08948e326ae75fd0ea16ba5d0042e4f76b5f3d1df77d0a48c54861"),
     )
+}
+
+internal fun sampleFor(locale: Locale): String = when (locale.language) {
+    "fr" -> "Bonjour, ceci est un exemple de lecture."
+    "es" -> "Hoy es un buen día para leer."
+    "hi" -> "नमस्ते, आज हम एक कहानी पढ़ेंगे।"
+    "it" -> "Oggi è una bella giornata per leggere."
+    "pt" -> "Hoje é um ótimo dia para ler."
+    else -> "This is a short reading sample."
 }

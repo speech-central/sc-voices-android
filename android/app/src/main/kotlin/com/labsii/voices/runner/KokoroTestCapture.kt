@@ -1,0 +1,30 @@
+/* Copyright 2026 Labsii Ltd. SPDX-License-Identifier: Apache-2.0 */
+package com.labsii.voices.runner
+
+import java.util.UUID
+
+/** Explicit in-app test only; bounded evidence without recording user text or PCM. */
+internal class KokoroTestCapture(val mode: KokoroWorkerMode) {
+    val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val token: String = UUID.randomUUID().toString()
+    private val lines = ArrayDeque<String>()
+    @Volatile var renderer: String? = null
+        private set
+    @Volatile var entered = false
+    @Synchronized fun add(line: String) {
+        if (line.startsWith("KOKORO_DEVICE ")) renderer = line.removePrefix("KOKORO_DEVICE ").take(500)
+        if (lines.size == 100) lines.removeFirst()
+        lines.addLast(line.take(2000))
+    }
+    @Synchronized fun report(): String = lines.joinToString("\n")
+    companion object {
+        const val PARAM = "com.labsii.voices.test_token"
+        @Volatile private var current: KokoroTestCapture? = null
+        @Synchronized fun begin(mode: KokoroWorkerMode): KokoroTestCapture {
+            check(current == null) { "A device test is already running" }
+            return KokoroTestCapture(mode).also { current = it }
+        }
+        fun find(token: String?): KokoroTestCapture? = current?.takeIf { token != null && it.token == token }
+        @Synchronized fun end(capture: KokoroTestCapture) { if (current === capture) current = null }
+    }
+}

@@ -13,8 +13,9 @@ android {
         applicationId = "com.labsii.voices"
         minSdk = 30 // Android 11; matches Speech Central's minimum.
         targetSdk = 37
-        versionCode = 50
-        versionName = "0.6.32"
+        versionCode = 58
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionName = "0.6.38"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -102,5 +103,7 @@ dependencies {
     implementation("com.google.android.material:material:1.14.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.datastore:datastore-preferences:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
 }

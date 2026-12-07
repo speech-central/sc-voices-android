@@ -1,0 +1,4 @@
+{
+  global: Java_com_labsii_voices_runner_KokoroInferenceService_nativeRun;
+  local: *;
+};

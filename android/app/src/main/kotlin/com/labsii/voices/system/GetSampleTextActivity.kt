@@ -16,18 +16,16 @@ class GetSampleTextActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val language = intent.getStringExtra("language").orEmpty()
-        val baseLanguage = language.substringBefore('-').substringBefore('_')
-        val supported = baseLanguage.isBlank() ||
-            baseLanguage.equals("en", true) || baseLanguage.equals("eng", true)
-        if (supported && InstalledKokoroVoiceCatalog(applicationContext).installed().isNotEmpty()) {
+        val voice = InstalledKokoroVoiceCatalog(applicationContext).findForLanguage(language)
+        if (voice != null) {
             setResult(
                 RESULT_OK,
                 Intent().putExtra(
                     TextToSpeech.Engine.EXTRA_SAMPLE_TEXT,
-                    "Kokoro SC is ready to read this sample aloud.",
+                    com.labsii.voices.runner.sampleFor(voice.locale),
                 ),
             )
-            Log.i(TAG, "Returned English sample text")
+            Log.i(TAG, "Returned sample text")
         } else {
             setResult(RESULT_CANCELED)
             Log.i(TAG, "Sample text unavailable for language=$language")

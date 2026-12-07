@@ -154,10 +154,38 @@ static bool probe_kokoro_opencl(OpenCLContext& cl_ctx, std::string& reason) {
     return true;
 }
 
+#ifdef __ANDROID__
+#include <link.h>
+#include <cstring>
+static void report_host_modules() {
+    const char* diagnostics = std::getenv("NNOPT_DIAGNOSTICS");
+    if (!diagnostics || diagnostics[0] != '1') return;
+    struct State { int seen = 0; int emitted = 0; } state;
+    dl_iterate_phdr([](dl_phdr_info* info, size_t, void* value) {
+        auto& s = *static_cast<State*>(value);
+        const char* path = info->dlpi_name;
+        if (!path || !*path) return 0;
+        ++s.seen;
+        if (s.emitted < 80 && (s.seen <= 24 || std::strstr(path, "libc++") ||
+            std::strstr(path, "OpenCL") || std::strstr(path, "kokoro") || std::strstr(path, "liblog"))) {
+            fprintf(stderr, "KOKORO_HOST module=%s\n", path);
+            ++s.emitted;
+        }
+        return 0;
+    }, &state);
+}
+#else
+static void report_host_modules() {}
+#endif
+
+#ifdef KOKORO_ANDROID_SERVICE
+int kokoro_service_main(int argc, char** argv) {
+#else
 int main(int argc, char** argv) {
+#endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    fprintf(stderr, "[engine] kokoro build: 0.6.32 protocol=3\n");
+    fprintf(stderr, "[engine] kokoro build: 0.6.38 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -232,16 +260,19 @@ int main(int argc, char** argv) {
     BenchmarkTimer& bench = BenchmarkTimer::instance();
     bench.mark_inference_start();
 
+    report_host_modules();
     startup_marker("opencl_begin");
     OpenCLContext cl_ctx;
     if (!cl_ctx.initialize()) {
         if (device_info_mode) {
             std::cout << "KOKORO_COMPATIBLE 0 OpenCL initialization failed" << std::endl;
         }
+        report_host_modules();
         NNOPT_ERROR("OpenCL init failed");
         return 1;
     }
     startup_marker("opencl_end");
+    fprintf(stderr, "KOKORO_DEVICE %s · %s\n", cl_ctx.device_name().c_str(), cl_ctx.device_version().c_str());
     if (device_info_mode) {
         std::cout << "KOKORO_DEVICE " << cl_ctx.device_name()
                   << " · " << cl_ctx.device_version() << std::endl;
@@ -473,7 +504,7 @@ int main(int argc, char** argv) {
         startup_marker("phonemizer_end", voice.c_str());
 
         // Protocol v3 pairs every audio/terminal frame with a command ID.
-        std::fprintf(stderr, "ready. protocol=3 build=0.6.32\n");
+        std::fprintf(stderr, "ready. protocol=3 build=0.6.38\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;

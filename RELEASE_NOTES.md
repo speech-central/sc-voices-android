@@ -1,3 +1,15 @@
+# 0.6.38 (58) — Automatic GPU compatibility fallback
+
+Retains all six languages and 41 voices. Setup tries the standard executable first. After an eligible failed speech test it tries the private Android service once and saves the successful host for reading. The beta demonstrated this fallback on the SM-A576B (Xclipse 550, Android 16).
+
+# 0.6.37 (57) — Six languages
+
+All 41 voices install automatically. Existing voice preferences and verified files are reused. New installations choose an initial voice using the device language preferences.
+
+# 0.6.36 (56) — French language pack
+
+Adds French (France), language-aware installation and Manage languages. Based on regular 0.6.32, without the experimental Exynos runtime.
+
 # 0.6.32 — Samsung OpenCL provider selection
 
 - Try canonical absolute Android OpenCL paths before generic sonames, matching

@@ -5,6 +5,7 @@
 package com.labsii.voices.settings
 
 import android.content.Context
+import com.labsii.voices.runner.KokoroWorkerMode
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.Preferences
@@ -36,6 +37,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 )
 
 internal data class SettingsSnapshot(
+    val workerMode: KokoroWorkerMode = KokoroWorkerMode.EXECUTABLE,
     val onboardingComplete: Boolean = false,
     val testedRenderer: String? = null,
     val testedGeneration: String? = null,
@@ -57,8 +59,9 @@ internal class AppSettings(context: Context) {
         dataStore.edit { it[Keys.ONBOARDING_COMPLETE] = true }
     }
 
-    suspend fun saveDeviceTest(generation: String, renderer: String?) {
+    suspend fun saveDeviceTest(generation: String, renderer: String?, mode: KokoroWorkerMode) {
         dataStore.edit { preferences ->
+            preferences[Keys.WORKER_MODE] = mode.id
             preferences[Keys.TESTED_GENERATION] = generation
             if (renderer == null) {
                 preferences.remove(Keys.TESTED_RENDERER)
@@ -68,11 +71,16 @@ internal class AppSettings(context: Context) {
         }
     }
 
+    suspend fun initializeDefaultVoice(id: String) {
+        dataStore.edit { if (it[Keys.DEFAULT_VOICE_ID] == null) it[Keys.DEFAULT_VOICE_ID] = id }
+    }
+
     suspend fun setDefaultVoice(voiceId: String) {
         dataStore.edit { it[Keys.DEFAULT_VOICE_ID] = voiceId }
     }
 
     private fun toSnapshot(preferences: Preferences): SettingsSnapshot = SettingsSnapshot(
+        workerMode = KokoroWorkerMode.fromId(preferences[Keys.WORKER_MODE]),
         onboardingComplete = preferences[Keys.ONBOARDING_COMPLETE] ?: false,
         testedRenderer = preferences[Keys.TESTED_RENDERER],
         testedGeneration = preferences[Keys.TESTED_GENERATION],
@@ -80,6 +88,7 @@ internal class AppSettings(context: Context) {
     )
 
     private object Keys {
+        val WORKER_MODE = stringPreferencesKey("worker_mode")
         val ONBOARDING_COMPLETE = booleanPreferencesKey("complete")
         val TESTED_RENDERER = stringPreferencesKey("tested_renderer")
         val TESTED_GENERATION = stringPreferencesKey("tested_generation")

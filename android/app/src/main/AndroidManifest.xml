@@ -46,6 +46,9 @@
             android:exported="true"
             android:label="Default Kokoro voice" />
 
+        <service android:name=".runner.KokoroInferenceService"
+            android:exported="false" android:process=":kokoro_inference" />
+
         <service
             android:name=".system.AdrenoTtsService"
             android:exported="true"

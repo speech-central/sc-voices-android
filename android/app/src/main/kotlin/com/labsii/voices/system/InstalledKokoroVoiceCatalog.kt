@@ -26,7 +26,9 @@ internal data class InstalledKokoroVoice(
 internal class InstalledKokoroVoiceCatalog(private val context: Context) {
     fun installed(): List<InstalledKokoroVoice> =
         if (KokoroModelManager.isRuntimeReady(context)) {
+            val ready = KokoroVoices.all.map { it.locale.language }.distinct().filter { KokoroModelManager.hasPronunciation(context,it) }
             KokoroVoices.all
+                .filter { it.locale.language in ready }
                 .filter { KokoroModelManager.isVoiceInstalled(context, it) }
                 .map(::InstalledKokoroVoice)
         } else {
@@ -43,12 +45,12 @@ internal class InstalledKokoroVoiceCatalog(private val context: Context) {
         val voice = voices.firstOrNull() ?: return null
         if (language.isNullOrBlank()) return voice
         val normalized = language.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
-        if (normalized != "en" && normalized != "eng") return null
-        val wantsUk = country.equals("GB", ignoreCase = true) ||
-            country.equals("GBR", ignoreCase = true) ||
-            country.equals("UK", ignoreCase = true) ||
-            language.contains("GB", ignoreCase = true) || language.contains("UK", ignoreCase = true)
-        return voices.firstOrNull { (it.locale == Locale.UK) == wantsUk } ?: voice
+        val matches = voices.filter { it.locale.language == normalized || it.locale.safeIso3Language() == normalized ||
+            (normalized == "fre" && it.locale.language == "fr") }
+        val region = country?.takeIf { it.isNotBlank() } ?: Locale.forLanguageTag(language.replace('_','-')).country
+        return matches.firstOrNull { it.locale.country.equals(region,true) || it.locale.isO3Country.equals(region,true) }
+            ?: matches.firstOrNull()
+
     }
 }
 

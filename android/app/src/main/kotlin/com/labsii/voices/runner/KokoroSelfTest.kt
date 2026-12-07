@@ -17,7 +17,8 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /** Tests real synthesis through the shared Android service, not a second GPU worker. */
 internal object KokoroSelfTest {
-    suspend fun run(context: Context) = withContext(Dispatchers.IO) {
+    class Interrupted : IOException("Compatibility test interrupted; stop playback before retrying")
+    suspend fun run(context: Context, capture: KokoroTestCapture, voiceId: String = "af_heart") = withContext(Dispatchers.IO) {
         val initialized = CompletableDeferred<Int>()
         val finished = CompletableDeferred<Unit>()
         val audible = AtomicBoolean()
@@ -28,7 +29,7 @@ internal object KokoroSelfTest {
             withTimeout(150_000L.milliseconds) {
                 if (initialized.await() != TextToSpeech.SUCCESS) throw IOException("Could not connect to the engine")
                 // Android can fall back to another engine. Require our exact voice.
-                val voice = tts.voices?.firstOrNull { it.name == KokoroVoices.all.first().voiceName }
+                val voice = tts.voices?.firstOrNull { it.name == voiceId && it.locale == KokoroVoices.all.first { spec -> spec.id == voiceId }.locale }
                     ?: throw IOException("The installed Kokoro voice is not advertised by Android")
                 if (tts.setVoice(voice) != TextToSpeech.SUCCESS) throw IOException("Could not select the Kokoro voice")
                 tts.setSpeechRate(1.0f)
@@ -55,16 +56,20 @@ internal object KokoroSelfTest {
                         if (id == utteranceId) finished.completeExceptionally(IOException("Kokoro synthesis failed (Android error $errorCode)"))
                     }
                     override fun onStop(id: String?, interrupted: Boolean) {
-                        if (id == utteranceId) finished.completeExceptionally(IOException("Compatibility test interrupted; retry when reading has stopped"))
+                        if (id == utteranceId) finished.completeExceptionally(Interrupted())
                     }
                 })
-                if (tts.synthesizeToFile("This is a short voice compatibility test.", Bundle.EMPTY, output, utteranceId) != TextToSpeech.SUCCESS)
+                if (tts.synthesizeToFile(sampleFor(voice.locale), Bundle().apply { putString(KokoroTestCapture.PARAM, capture.token) }, output, utteranceId) != TextToSpeech.SUCCESS)
                     throw IOException("Android rejected the compatibility test")
                 finished.await()
+                if (!capture.entered) throw IOException("The test was not handled by SC Kokoro")
                 if (!audible.get() || output.length() <= 44) throw IOException("The driver returned empty or silent audio")
             }
         } finally {
             tts.stop()
+            if (capture.entered) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                kotlinx.coroutines.withTimeoutOrNull(5_000L) { capture.finished.await() }
+            }
             tts.shutdown()
             output.delete()
         }

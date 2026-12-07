@@ -80,7 +80,7 @@ class KokoroModelManager private constructor(private val context: Context) {
             try {
                 verifyPackagedRuntime()
                 extractBundledRuntimeFiles()
-                downloadMissingFiles(allowMetered)
+                downloadMissingFiles(allowMetered || BASE_DOWNLOADS.first().let { VerifiedFile.isVerified(File(root,it.localPath),it.sizeBytes,it.sha256) })
                 if (!isReady(context)) throw IOException("Kokoro installation did not pass validation")
                 _state.value = State.Ready
                 context.sendBroadcast(Intent(TextToSpeech.Engine.ACTION_TTS_DATA_INSTALLED))
@@ -187,18 +187,20 @@ class KokoroModelManager private constructor(private val context: Context) {
 
     private fun downloadMissingFiles(allowMetered: Boolean) {
         root.mkdirs()
-        var completed = DOWNLOADS.sumOf { spec ->
+        val downloads = DOWNLOADS
+        val total = totalDownloadBytes
+        var completed = downloads.sumOf { spec ->
             File(root, spec.localPath).takeIf { it.isFile && it.length() == spec.sizeBytes }?.length() ?: 0L
         }
-        val remaining = TOTAL_DOWNLOAD_BYTES - completed
+        val remaining = total - completed
         if (remaining > 0L && root.usableSpace in 1L until (remaining + MIN_FREE_SPACE_BYTES)) {
             throw IOException("Not enough storage for Kokoro (need about ${megabytesRoundedUp(remaining + MIN_FREE_SPACE_BYTES)} MB free)")
         }
 
-        for (spec in DOWNLOADS) {
+        for (spec in downloads) {
             val destination = File(root, spec.localPath)
             if (destination.isFile && destination.length() == spec.sizeBytes) {
-                _state.value = State.Downloading("Verifying ${spec.label}", completed, TOTAL_DOWNLOAD_BYTES)
+                _state.value = State.Downloading("Verifying ${spec.label}", completed, total)
                 if (VerifiedFile.isVerified(destination, spec.sizeBytes, spec.sha256) ||
                     VerifiedFile.verify(destination, spec.sizeBytes, spec.sha256)) {
                     VerifiedFile.record(destination, spec.sha256)
@@ -212,11 +214,11 @@ class KokoroModelManager private constructor(private val context: Context) {
                 ensureFreeSpace(spec.sizeBytes)
             }
             if (destination.exists()) destination.delete()
-            completed = downloadOne(spec, completed, allowMetered)
+            completed = downloadOne(spec, completed, allowMetered, total)
         }
     }
 
-    private fun downloadOne(spec: DownloadSpec, completedBefore: Long, allowMetered: Boolean): Long {
+    private fun downloadOne(spec: DownloadSpec, completedBefore: Long, allowMetered: Boolean, total: Long): Long {
         val destination = File(root, spec.localPath)
         destination.parentFile?.mkdirs()
         val partial = File(destination.parentFile, destination.name + ".part")
@@ -230,7 +232,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
 
         var existing = partial.length()
-        checkDownloadConnection(allowMetered, TOTAL_DOWNLOAD_BYTES - completedBefore - existing)
+        checkDownloadConnection(allowMetered, total - completedBefore - existing)
         val connection = (URL("$HF_BASE/${spec.remotePath}").openConnection() as HttpURLConnection).apply {
             connectTimeout = CONNECT_TIMEOUT_MS
             readTimeout = READ_TIMEOUT_MS
@@ -254,14 +256,14 @@ class KokoroModelManager private constructor(private val context: Context) {
             var fileBytes = existing
             var lastReported = fileBytes
             var lastNetworkCheck = SystemClock.elapsedRealtime()
-            _state.value = State.Downloading(spec.label, completedBefore + fileBytes, TOTAL_DOWNLOAD_BYTES)
+            _state.value = State.Downloading(spec.label, completedBefore + fileBytes, total)
             connection.inputStream.use { input ->
                 FileOutputStream(partial, append).use { output ->
                     val buffer = ByteArray(BUFFER_BYTES)
                     while (true) {
                         val now = SystemClock.elapsedRealtime()
                         if (now - lastNetworkCheck >= 500L) {
-                            checkDownloadConnection(allowMetered, TOTAL_DOWNLOAD_BYTES - completedBefore - fileBytes)
+                            checkDownloadConnection(allowMetered, total - completedBefore - fileBytes)
                             lastNetworkCheck = now
                         }
                         val count = input.read(buffer)
@@ -275,7 +277,7 @@ class KokoroModelManager private constructor(private val context: Context) {
                             _state.value = State.Downloading(
                                 spec.label,
                                 completedBefore + minOf(fileBytes, spec.sizeBytes),
-                                TOTAL_DOWNLOAD_BYTES,
+                                total,
                             )
                         }
                     }
@@ -336,7 +338,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         private const val ASSET_ROOT = "kokoro"
         private const val VOICE_DIRECTORY = "assets/voices/"
         private const val RUNTIME_MARKER = ".bundled_runtime_v1"
-        private const val RUNTIME_VERSION = "0.6.32-protocol3"
+        private const val RUNTIME_VERSION = "0.6.38-protocol3"
         private const val BUFFER_BYTES = 256 * 1024
         private const val PROGRESS_STEP_BYTES = 1024 * 1024
         private const val MIN_FREE_SPACE_BYTES = 32L * 1024L * 1024L
@@ -377,7 +379,23 @@ class KokoroModelManager private constructor(private val context: Context) {
             DownloadSpec("Phoneme table", "espeak-lang/en/phontab", "assets/espeak-ng-data/phontab", 63_412, "f3158807605f48fe01f5a75ae6d178d1d906a2687166455f458bf1a199ac172d"),
         )
 
-        private val DOWNLOADS = BASE_DOWNLOADS + KokoroVoices.all.map { voice ->
+        private fun languageOf(spec: DownloadSpec): String? = when {
+            spec.remotePath.startsWith("espeak-lang/") && !spec.remotePath.startsWith("espeak-lang/en/") -> spec.remotePath.split('/')[1]
+            spec.remotePath.startsWith("voices/") || spec.remotePath.contains("/lang/gmw/") || spec.remotePath.endsWith("/en_dict") -> "en"
+            else -> null
+        }
+        private val DOWNLOADS = BASE_DOWNLOADS + listOf(
+            DownloadSpec("es es_dict", "espeak-lang/es/es_dict", "assets/espeak-ng-data/es_dict", 49543, "fc93aa40fcddeea4b1b47943d80f2c2c76aad143ad591bea4d287d4002f6a869"),
+            DownloadSpec("es es", "espeak-lang/es/lang/roa/es", "assets/espeak-ng-data/lang/roa/es", 67, "b0931c7b9a1751d35fe81ecdb4ccb26509a3c4d2cb107473546a7923bcf7f82e"),
+            DownloadSpec("fr fr_dict", "espeak-lang/fr/fr_dict", "assets/espeak-ng-data/fr_dict", 63979, "7fea4f08be72e857f26131e89fa71fd11fe242375fc62315e7fe8959d52a06f4"),
+            DownloadSpec("fr fr", "espeak-lang/fr/lang/roa/fr", "assets/espeak-ng-data/lang/roa/fr", 85, "82d2d97d4f6a3f0b6610a45038a66863c2ec126a23f63de5b838e54f603dbfea"),
+            DownloadSpec("hi hi_dict", "espeak-lang/hi/hi_dict", "assets/espeak-ng-data/hi_dict", 92143, "5a68c9532624e57ac845b26ce1e2e5034c4f6353bede46ecbe57e583ec8effd6"),
+            DownloadSpec("hi hi", "espeak-lang/hi/lang/inc/hi", "assets/espeak-ng-data/lang/inc/hi", 25, "2ce608938b91d201f4b68a10cbe99653112ce76050af6d7eed9f341e0f2ea324"),
+            DownloadSpec("it it_dict", "espeak-lang/it/it_dict", "assets/espeak-ng-data/it_dict", 154408, "7ce5b6b4e2ee251516708584267a413a3c02b2fa07cb527a2eb421fbbb3b12cf"),
+            DownloadSpec("it it", "espeak-lang/it/lang/roa/it", "assets/espeak-ng-data/lang/roa/it", 116, "36f88c49bbe77221546f528f31632af1c29dcc265e945cd34f437ad85d99596c"),
+            DownloadSpec("pt pt_dict", "espeak-lang/pt/pt_dict", "assets/espeak-ng-data/pt_dict", 140619, "ba6655f595d14de610eaa954e5f87bf6da914e622763f92a3d987be4fb9a7125"),
+            DownloadSpec("pt pt-BR", "espeak-lang/pt/lang/roa/pt-BR", "assets/espeak-ng-data/lang/roa/pt-BR", 194, "5ad528d8eb9d67fe7365c71e1f475393b939e67495621569f35e6282b6f9d4ea"),
+        ) + KokoroVoices.all.map { voice ->
             DownloadSpec(
                 label = "${voice.displayName} voice",
                 remotePath = voice.remotePath,
@@ -387,7 +405,7 @@ class KokoroModelManager private constructor(private val context: Context) {
             )
         }
         val totalDownloadBytes: Long = DOWNLOADS.sumOf { it.sizeBytes }
-        private val TOTAL_DOWNLOAD_BYTES = totalDownloadBytes
+
 
         @Volatile private var instance: KokoroModelManager? = null
 
@@ -402,10 +420,14 @@ class KokoroModelManager private constructor(private val context: Context) {
             val binary = File(context.applicationInfo.nativeLibraryDir, NATIVE_BINARY)
             return binary.isFile &&
                 bundledRuntimeReady(context) &&
-                BASE_DOWNLOADS.all { spec ->
+                BASE_DOWNLOADS.filter { languageOf(it) == null }.all { spec ->
                     VerifiedFile.isVerified(File(root, spec.localPath), spec.sizeBytes, spec.sha256)
                 }
         }
+
+        fun hasPronunciation(context: Context, language: String): Boolean =
+            DOWNLOADS.filter { languageOf(it) == language && !it.remotePath.startsWith("voices/") }
+                .all { VerifiedFile.isVerified(File(runtimeDir(context), it.localPath), it.sizeBytes, it.sha256) }
 
         fun isVoiceInstalled(context: Context, voice: KokoroVoiceSpec): Boolean =
             VerifiedFile.isVerified(File(runtimeDir(context), voice.localPath), KokoroVoices.PACK_BYTES, voice.sha256)

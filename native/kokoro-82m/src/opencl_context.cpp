@@ -31,20 +31,13 @@ bool OpenCLContext::initialize(int platform_idx, int device_idx) {
         if (clGetDeviceIDs(platforms[p], CL_DEVICE_TYPE_ALL, count, devices.data(), nullptr) != CL_SUCCESS) continue;
         for (size_t d = 0; d < devices.size(); ++d) {
             if (device_idx >= 0 && (size_t)device_idx != d) continue;
-            cl_bool available = CL_FALSE, compiler = CL_FALSE;
             cl_device_type type = 0;
-            size_t size = 0;
-            if (clGetDeviceInfo(devices[d], CL_DEVICE_AVAILABLE, sizeof(available), &available, nullptr) != CL_SUCCESS || !available ||
-                clGetDeviceInfo(devices[d], CL_DEVICE_COMPILER_AVAILABLE, sizeof(compiler), &compiler, nullptr) != CL_SUCCESS || !compiler ||
-                clGetDeviceInfo(devices[d], CL_DEVICE_EXTENSIONS, 0, nullptr, &size) != CL_SUCCESS || size == 0 || size > 65536) continue;
-            std::string extensions(size, '\0');
-            if (clGetDeviceInfo(devices[d], CL_DEVICE_EXTENSIONS, size, extensions.data(), nullptr) != CL_SUCCESS ||
-                extensions.find("cl_khr_fp16") == std::string::npos) continue;
+            // Capability flags are advisory. The actual model kernels decide usability.
             clGetDeviceInfo(devices[d], CL_DEVICE_TYPE, sizeof(type), &type, nullptr);
             candidates.push_back({platforms[p], devices[d], (type & CL_DEVICE_TYPE_GPU) != 0});
         }
     }
-    // Prefer GPUs, not vendor names. Try all fp16 candidates if one fails.
+    // Prefer GPUs, not vendor names. Try all candidates if one fails.
     std::stable_sort(candidates.begin(), candidates.end(), [](const Candidate& x, const Candidate& y) { return x.gpu > y.gpu; });
     for (const auto& candidate : candidates) {
         platform_ = candidate.platform;
@@ -133,40 +126,7 @@ bool OpenCLContext::initialize_selected() {
         return false;
     }
 
-    // Execute and read back FP16 on the actual selected device, not just an
-    // advertised extension. A failed candidate lets initialize() try the next.
-    const char* probe_src =
-        "#pragma OPENCL EXTENSION cl_khr_fp16 : enable\n"
-        "__kernel void fp16_probe(__global half* x) { x[0] = (half)1.0f; }\n";
-    cl_program probe = clCreateProgramWithSource(context_, 1, &probe_src, nullptr, &err);
-    if (!probe) {
-        fprintf(stderr, "KOKORO_OPENCL fp16 program creation failed code=%d\n", err);
-        return false;
-    }
-    err = clBuildProgram(probe, 1, &device_, "", nullptr, nullptr);
-    if (err != CL_SUCCESS) {
-        size_t size = 0;
-        clGetProgramBuildInfo(probe, device_, CL_PROGRAM_BUILD_LOG, 0, nullptr, &size);
-        if (size > 0 && size < 1024 * 1024) {
-            std::vector<char> log(size + 1, 0);
-            if (clGetProgramBuildInfo(probe, device_, CL_PROGRAM_BUILD_LOG, size, log.data(), nullptr) == CL_SUCCESS)
-                fprintf(stderr, "KOKORO_OPENCL fp16 build failed code=%d: %.*s\n", err, 2048, log.data());
-        }
-    }
-    cl_kernel kernel = err == CL_SUCCESS ? clCreateKernel(probe, "fp16_probe", &err) : nullptr;
-    cl_mem output = kernel ? clCreateBuffer(context_, CL_MEM_READ_WRITE, sizeof(cl_half), nullptr, &err) : nullptr;
-    const size_t one = 1;
-    cl_half value = 0;
-    if (output && err == CL_SUCCESS) err = clSetKernelArg(kernel, 0, sizeof(output), &output);
-    if (output && err == CL_SUCCESS) err = clEnqueueNDRangeKernel(queue_, kernel, 1, nullptr, &one, nullptr, 0, nullptr, nullptr);
-    if (output && err == CL_SUCCESS) err = clEnqueueReadBuffer(queue_, output, CL_TRUE, 0, sizeof(value), &value, 0, nullptr, nullptr);
-    if (output) clReleaseMemObject(output);
-    if (kernel) clReleaseKernel(kernel);
-    clReleaseProgram(probe);
-    if (err != CL_SUCCESS || value != 0x3c00) {
-        fprintf(stderr, "KOKORO_OPENCL fp16 execution/readback failed code=%d value=%u\n", err, (unsigned)value);
-        return false;
-    }
+    // Do not veto inference with a synthetic FP16 test. Real kernels are authoritative.
 
     // ── One-time device banner (matches mms-tts format). Always shown — it's
     // small + useful. Debug builds additionally dump the full extensions list.

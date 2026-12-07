@@ -380,3 +380,26 @@ endforeach()
 
 # Install
 install(TARGETS Kokoro_82M_inference DESTINATION bin)
+
+# Experimental app-process host. Its private C++ and OpenCL wrapper symbols
+# must not interpose on the platform/vendor runtime. The executable is unchanged.
+if(ANDROID AND KOKORO_PORTABLE_OPENCL)
+    if(_NNOPT_USE_PREBUILT_CLBLAST)
+        message(FATAL_ERROR "Android service requires CLBlast source (use the standard fp16 build)")
+    endif()
+    get_target_property(SERVICE_CLBLAST_SOURCES clblast SOURCES)
+    list(TRANSFORM SERVICE_CLBLAST_SOURCES PREPEND "${clblast_SOURCE_DIR}/")
+    add_library(kokoro_service_clblast STATIC ${SERVICE_CLBLAST_SOURCES})
+    target_include_directories(kokoro_service_clblast PRIVATE "${clblast_SOURCE_DIR}/include" "${clblast_SOURCE_DIR}/src")
+    target_compile_definitions(kokoro_service_clblast PRIVATE OPENCL_API)
+    target_compile_options(kokoro_service_clblast PRIVATE -include sstream -fvisibility=hidden -fvisibility-inlines-hidden -Wno-deprecated-declarations)
+    set_target_properties(kokoro_service_clblast kokoro_pitch espeak-ng ucd PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    add_library(kokoro_service SHARED ${SOURCES} src/opencl_loader.cpp android/service_bridge.cpp)
+    target_include_directories(kokoro_service PRIVATE src src/layers src/submodels src/third_party)
+    target_compile_definitions(kokoro_service PRIVATE NNOPT_TTS_STREAMING=1 KOKORO_ANDROID_SERVICE=1)
+    target_compile_options(kokoro_service PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
+    target_link_libraries(kokoro_service PRIVATE kokoro_service_clblast kokoro_pitch espeak-ng ${CMAKE_DL_LIBS})
+    target_link_options(kokoro_service PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/android/service_exports.map")
+    set_target_properties(kokoro_service PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    set_property(TARGET kokoro_service APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/android/service_exports.map")
+endif()

@@ -36,7 +36,7 @@ projects. Neither upstream project sponsors or endorses this derivative.
    License: Apache License 2.0
 
    The application automatically downloads converted Kokoro-82M weights and
-   28 US and UK English style voices from a8nova/adreno-llms-weights. The
+   41 style voices across six languages from a8nova/adreno-llms-weights. The
    downloaded model files are separate from the application source and retain
    their upstream Apache-2.0 terms.
 
@@ -48,7 +48,7 @@ projects. Neither upstream project sponsors or endorses this derivative.
    files under the additional licenses included in LICENSES/.
 
    eSpeak NG is built into the Kokoro native executable to perform on-device
-   grapheme-to-phoneme conversion. Its English language data downloads on the
+   grapheme-to-phoneme conversion. Its language data downloads on the
    first application launch.
 
 5. Rubber Band Library

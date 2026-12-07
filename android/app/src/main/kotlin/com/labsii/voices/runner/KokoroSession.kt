@@ -43,6 +43,7 @@ class KokoroSession internal constructor(
     private val idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
     private val diagnosticsEnabled: Boolean = false,
     private val startupTimeoutMs: Long = START_TIMEOUT_MS,
+    private val serviceProcessFactory: ((ProcessBuilder) -> Process)? = null,
 ) {
     enum class GpuPriority(val setting: String) {
         LOW("low"),
@@ -53,6 +54,7 @@ class KokoroSession internal constructor(
     constructor(context: Context, diagnosticsEnabled: Boolean = false) : this(
         context.applicationInfo.nativeLibraryDir, KokoroModelManager.runtimeDir(context),
         diagnosticsEnabled = diagnosticsEnabled,
+        serviceProcessFactory = { KokoroServiceProcess.start(context.applicationContext, it) },
     )
     private class Startup(val request: Request) {
         val result = CompletableDeferred<Unit>()
@@ -71,7 +73,7 @@ class KokoroSession internal constructor(
     private var idleRetirement: ScheduledFuture<*>? = null
     private val ids = AtomicLong()
 
-    class Request internal constructor(val id: Long) {
+    class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?) {
         val cancelled = AtomicBoolean()
         internal var fallback: ScheduledFuture<*>? = null
     }
@@ -115,6 +117,8 @@ class KokoroSession internal constructor(
     }
 
     private class Worker(val process: Process, val voice: String) {
+        @Volatile var evidence: ((String) -> Unit)? = null
+        val renderer = AtomicReference<String?>(null)
         val ready = CompletableDeferred<Unit>()
         // Only protocol events enter here. Bounded trySend lost terminal markers.
         val events = Channel<KokoroProtocol.Event>(Channel.UNLIMITED)
@@ -132,18 +136,32 @@ class KokoroSession internal constructor(
         var commandId: Long? = null // protected by the session lock
     }
 
-    fun beginRequest(): Request = synchronized(lock) {
+    fun beginRequest(mode: KokoroWorkerMode = KokoroWorkerMode.EXECUTABLE, evidence: ((String) -> Unit)? = null): Request = synchronized(lock) {
         check(!closed) { "Kokoro session is closed" }
         check(active == null) { "Concurrent Kokoro requests are not supported" }
         idleRetirement?.cancel(false)
         idleRetirement = null
-        Request(ids.incrementAndGet()).also { active = it; bound = null }
+        Request(ids.incrementAndGet(), mode, evidence).also { active = it; bound = null }
+    }
+
+    internal suspend fun awaitTestRetirement(): Boolean {
+        val target = synchronized(lock) {
+            if (pendingStartup != null) return false
+            worker
+        } ?: return true
+        if (!target.process.isAlive) return true
+        if (!target.retiring.get()) return false
+        return kotlinx.coroutines.withTimeoutOrNull(5_000L) {
+            try { target.retired.await(); !target.process.isAlive }
+            catch (_: IOException) { !target.process.isAlive }
+        } ?: false
     }
 
     fun finishRequest(request: Request) = synchronized(lock) {
         if (active === request) {
             request.fallback?.cancel(false)
             active = null
+            bound?.evidence = null
             bound = null
             worker?.takeIf { it.process.isAlive && !it.retiring.get() }?.let { idleWorker ->
                 idleRetirement = deadlines.schedule({
@@ -236,7 +254,7 @@ class KokoroSession internal constructor(
         if (aborted()) return
         startupStage(attempt, "voice_files")
         // A repaired file must not reuse a worker holding the old contents.
-        val voiceKey = "$voicePackPath|$phonemizerVoice|" +
+        val voiceKey = "${request.mode.id}|$voicePackPath|$phonemizerVoice|" +
             "${File(cwd, voicePackPath).lastModified()}|" +
             "${File(cwd, "weights/model.fp16.bin").lastModified()}|${priority.setting}"
         val previous = synchronized(lock) {
@@ -250,6 +268,9 @@ class KokoroSession internal constructor(
                 if (active === request && !closed && !aborted()) bound = previous
             }
             if (aborted()) return
+            previous.evidence = request.evidence
+            request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} reused=true")
+            previous.renderer.get()?.let { request.evidence?.invoke(it) }
             startupStage(attempt, "reuse_ready")
             previous.ready.await()
             return
@@ -276,7 +297,7 @@ class KokoroSession internal constructor(
         }
         if (aborted()) return
         require(cwd.isDirectory) { "Kokoro runtime is not installed: $cwd" }
-        val binary = File(nativeLibDir, "libkokoro.so")
+        val binary = File(nativeLibDir, if (request.mode == KokoroWorkerMode.ANDROID_SERVICE) "libkokoro_service.so" else "libkokoro.so")
         require(binary.isFile) { "Kokoro native runtime is not packaged: $binary" }
         val builder = ProcessBuilder(
             binary.absolutePath, "--serve-stream", "--voice", phonemizerVoice,
@@ -291,11 +312,14 @@ class KokoroSession internal constructor(
             // Whole-graph replay cannot observe cancellation between blocks.
             put("NNOPT_RECORD", "0")
             put("NNOPT_COOPERATIVE", "1")
-            if (diagnosticsEnabled) put("NNOPT_DIAGNOSTICS", "1")
+            if (diagnosticsEnabled || request.evidence != null) put("NNOPT_DIAGNOSTICS", "1")
         }
         if (aborted()) return
         startupStage(attempt, "process_create")
-        val started = Worker(processFactory(builder), voiceKey)
+        request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} launch=true")
+        val factory = if (request.mode == KokoroWorkerMode.ANDROID_SERVICE)
+            serviceProcessFactory ?: throw IOException("Android service factory is unavailable") else processFactory
+        val started = Worker(factory(builder), voiceKey).also { it.evidence = request.evidence }
         val accepted = synchronized(lock) {
             // Track even a late launch, so a replacement cannot overlap it.
             worker = started
@@ -478,6 +502,13 @@ class KokoroSession internal constructor(
             try {
                 target.process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     for (line in lines) {
+                        if (line.startsWith("KOKORO_DEVICE ")) target.renderer.set(line)
+                        if (line.startsWith("[engine]") || line.startsWith("ready.") ||
+                            line.startsWith("KOKORO_OPENCL") || line.startsWith("KOKORO_HOST") ||
+                            line.startsWith("KOKORO_STARTUP") || line.startsWith("KOKORO_STAGE") ||
+                            line.startsWith("KOKORO_DEVICE") || line.startsWith("ERROR:") || line.startsWith("FATAL")) {
+                            target.evidence?.invoke(line)
+                        }
                         if (line.startsWith("ready.")) {
                             if (line.split(' ').none { it == "protocol=3" }) throw IOException("Stale native runtime: protocol v3 required")
                             if (diagnosticsEnabled) {
@@ -525,6 +556,7 @@ class KokoroSession internal constructor(
             } catch (t: Exception) {
                 failure = t
             } finally {
+                (target.process as? KokoroServiceProcess)?.failureReason?.let { target.evidence?.invoke("Service host: $it") }
                 target.ready.completeExceptionally(failure)
                 // Per-worker lifetime channel remembers exits before speak().
                 target.events.close(failure)
@@ -534,6 +566,7 @@ class KokoroSession internal constructor(
 
     private fun retire(target: Worker, reason: String): CompletableDeferred<Unit> {
         if (!target.retiring.compareAndSet(false, true)) return target.retired
+        target.evidence?.invoke("KOKORO_RETIRE reason=$reason")
         val error = IOException("Kokoro worker retired: $reason")
         target.ready.completeExceptionally(error)
         target.events.close(error)

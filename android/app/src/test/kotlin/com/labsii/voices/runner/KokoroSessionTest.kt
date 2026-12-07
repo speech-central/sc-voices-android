@@ -112,6 +112,19 @@ class KokoroSessionTest {
         try { body(session) } finally { session.close(); scheduler.shutdownNow(); dir.deleteRecursively() }
     }
 
+    // Fake process exit can precede the startup executor's finally block.
+    private suspend fun startAfterAbortedStartup(session: KokoroSession, request: KokoroSession.Request) {
+        withTimeout(1000) {
+            while (true) {
+                try { session.start(request, "heart", "en-us"); break }
+                catch (failure: IOException) {
+                    if (failure.message != "Previous native startup is still retiring; refusing overlapping launch") throw failure
+                    delay(1)
+                }
+            }
+        }
+    }
+
     @Test fun nativeReadinessTimeoutRetiresWorkerAndNextVoiceRecovers() = runBlocking {
         var starts = 0
         lateinit var stalled: FakeProcess
@@ -130,7 +143,7 @@ class KokoroSessionTest {
             session.finishRequest(first)
             assertTrue(stalled.ended.await(1, TimeUnit.SECONDS))
             val next = session.beginRequest()
-            session.start(next, "heart", "en-us")
+            startAfterAbortedStartup(session, next)
             session.speak(next, "Recovered.", 1f) {}
             session.finishRequest(next)
         }
@@ -176,7 +189,7 @@ class KokoroSessionTest {
                 launchGate.countDown()
                 withContext(Dispatchers.IO) { assertTrue(lateExited.await(1, TimeUnit.SECONDS)) }
                 val recovered = session.beginRequest()
-                session.start(recovered, "heart", "en-us")
+                startAfterAbortedStartup(session, recovered)
                 session.speak(recovered, "Recovered.", 1f) {}
                 session.finishRequest(recovered)
                 assertEquals(2, starts)
@@ -609,4 +622,64 @@ class KokoroSessionTest {
             assertEquals(2, starts)
         }
     }
+    @Test fun serviceModeUsesOnlyServiceFactoryAndRetiresBeforeModeChange() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-mode-test").toFile()
+        File(dir, "libkokoro.so").writeText("fixture")
+        File(dir, "libkokoro_service.so").writeText("fixture")
+        var executableStarts = 0
+        var serviceStarts = 0
+        lateinit var service: FakeProcess
+        val session = KokoroSession(dir.path, dir, processFactory = {
+            assertFalse(service.isAlive)
+            executableStarts++
+            FakeProcess { p, line -> p.success(line.split(' ')[1]) }
+        }, serviceProcessFactory = {
+            serviceStarts++
+            FakeProcess { p, line -> p.success(line.split(' ')[1]) }.also { service = it }
+        })
+        try {
+            repeat(2) {
+                val request = session.beginRequest(KokoroWorkerMode.ANDROID_SERVICE)
+                session.start(request, "voice.bin", "en-us")
+                session.speak(request, "test", 1f) {}
+                session.finishRequest(request)
+            }
+            assertEquals(1, serviceStarts)
+            assertEquals(0, executableStarts)
+            val request = session.beginRequest(KokoroWorkerMode.EXECUTABLE)
+            session.start(request, "voice.bin", "en-us")
+            session.speak(request, "test", 1f) {}
+            session.finishRequest(request)
+            assertEquals(1, executableStarts)
+        } finally { session.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun serviceLaunchFailureDoesNotSilentlyFallBackToExecutable() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-mode-failure").toFile()
+        File(dir, "libkokoro_service.so").writeText("fixture")
+        var executableStarts = 0
+        val session = KokoroSession(dir.path, dir, processFactory = {
+            executableStarts++
+            FakeProcess { _, _ -> }
+        }, serviceProcessFactory = { throw IOException("Service unavailable") })
+        try {
+            val request = session.beginRequest(KokoroWorkerMode.ANDROID_SERVICE)
+            try { session.start(request, "voice.bin", "en-us"); fail("Expected startup failure") }
+            catch (expected: IOException) { assertTrue(expected.message!!.contains("Service unavailable")) }
+            session.finishRequest(request)
+            assertEquals(0, executableStarts)
+        } finally { session.close(); dir.deleteRecursively() }
+    }
+
+    @Test fun fallbackRequiresConfirmedWorkerRetirement() = runBlocking {
+        fixture({ FakeProcess { _, _ -> } }) { session ->
+            val request = session.beginRequest()
+            session.start(request, "heart", "en-us")
+            assertFalse(session.awaitTestRetirement())
+            session.failRequest(request)
+            assertTrue(session.awaitTestRetirement())
+            session.finishRequest(request)
+        }
+    }
+
 }
