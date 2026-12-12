@@ -26,7 +26,7 @@ int main() {
         auto pcm = tone(48000), original = pcm;
         const auto* data = pcm.data();
         assert(effective_pitch(p) == 1.f);
-        assert(shift_pitch(pcm, effective_pitch(p), cancelled));
+        assert(adjust_audio(pcm, effective_pitch(p), 1.0, cancelled));
         assert(pcm == original && pcm.data() == data);
     }
     assert(effective_pitch(0.5f) == 0.76f && effective_pitch(2.f) == 1.24f);
@@ -35,7 +35,7 @@ int main() {
     const auto started = std::chrono::steady_clock::now();
     for (float p : {0.76f, 0.9f, 0.979f, 1.021f, 1.1f, 1.24f}) {
         auto pcm = tone(48000);
-        assert(shift_pitch(pcm, p, cancelled));
+        assert(adjust_audio(pcm, p, 1.0, cancelled));
         assert(pcm.size() == 48000);
         const double hz = frequency(pcm);
         assert(std::abs(hz - 220 * p) < 4.0);
@@ -44,22 +44,36 @@ int main() {
     for (size_t length : {size_t(1), size_t(240), size_t(1023), size_t(1024), size_t(1025), size_t(1440000)}) {
         for (float p : {0.76f, 1.24f}) {
             auto pcm = tone(length);
-            assert(shift_pitch(pcm, p, cancelled));
+            assert(adjust_audio(pcm, p, 1.0, cancelled));
             assert(pcm.size() == length);
         }
     }
+    // Combined pitch and tempo use one pass and retain independent controls.
+    for (float p : {0.76f, 1.f, 1.24f}) {
+        for (double ratio : {2.0 / 2.01, 0.8, 2.0 / 3.0, 0.5, 1.0 / 3.0}) {
+            auto pcm = tone(48001);
+            assert(adjust_audio(pcm, p, ratio, cancelled));
+            assert(pcm.size() == size_t(std::llround(48001 * ratio)));
+            assert(std::abs(frequency(pcm) - 220 * p) < 5.0);
+        }
+    }
+    for (size_t len : {1, 63, 240, 2049, 4095, 4097}) {
+        auto pcm = tone(len);
+        assert(adjust_audio(pcm, 1.f, 1.0/3.0, cancelled));
+        assert(pcm.size() == std::max<size_t>(1, std::llround(len/3.0)));
+    }
     std::vector<int16_t> silence(24000);
-    assert(shift_pitch(silence, 1.24f, cancelled));
+    assert(adjust_audio(silence, 1.24f, 1.0, cancelled));
     for (auto sample : silence) assert(sample == 0);
     for (int stop : {1, 10, 55, 70}) {
         checks = 0; cancel_at = stop;
         auto pcm = tone(48000), original = pcm;
-        assert(!shift_pitch(pcm, 0.76f, cancelled));
+        assert(!adjust_audio(pcm, 0.76f, 0.5, cancelled));
         assert(pcm == original);
     }
     cancel_at = 0;
     auto next = tone(48000);
-    assert(shift_pitch(next, 1.24f, cancelled));
+    assert(adjust_audio(next, 1.24f, 1.0, cancelled));
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     std::cout << "Pitch ratio, duration, neutral bypass, silence, bounds and cancellation passed ("
               << seconds << " s host test time)\n";

@@ -10,6 +10,7 @@ internal class KokoroTestCapture(val mode: KokoroWorkerMode) {
     private val lines = ArrayDeque<String>()
     @Volatile var renderer: String? = null
         private set
+    @Volatile var generationMs: Long? = null
     @Volatile var entered = false
     @Synchronized fun add(line: String) {
         if (line.startsWith("KOKORO_DEVICE ")) renderer = line.removePrefix("KOKORO_DEVICE ").take(500)

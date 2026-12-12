@@ -1,5 +1,5 @@
-SC Kokoro 0.6.38
-versionCode=58
+SC Kokoro 0.6.40
+versionCode=60
 base=0.6.37 (57) + tested runtime from 0.6.35-beta1 (55)
 automaticFallback=true
 ndk=30.0.16248370

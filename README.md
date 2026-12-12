@@ -12,10 +12,10 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 The application and Android TTS engine use the short display name **SC Kokoro**.
 
 **Pitch:** user-requested ratios 0.76–1.24 use formant-preserving adjustment;
-0.98–1.02 bypass processing. Default pitch keeps the original audio.
+0.98–1.02 leave pitch unchanged.
 See [pitch listening checks](docs/PITCH_TESTING.md).
 
-Package ID: `com.labsii.voices`. Version: **0.6.38 (58)**.
+Package ID: `com.labsii.voices`. Version: **0.6.40 (60)**.
 
 Requires **Android 11 (API 30)** or newer, matching Speech Central, and an
 ARM64-capable Android system. This is a distribution baseline, not a guarantee
@@ -36,7 +36,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for fixes and validation limits.
 - Automatic runtime selection: a failed compatibility test can retry in a private Android service. The working choice is saved.
 - A persistent native `--serve-stream` process for warm synthesis
 - Framed 16-bit PCM delivery to any Android TTS client
-- Native Kokoro speech-rate control from Android synthesis requests (0.5x-2.0x)
+- Speech rates from 0.5× to 6×: native Kokoro control through 2×, then pitch-preserving time compression of the 2× audio. Works for playback and file export.
 - Request-scoped cooperative cancellation with a bounded worker-retirement fallback
 - Kokoro-82M C++/OpenCL source and kernels from adreno-llms
 - Build-time eSpeak NG phonemizer with restored clause-ending punctuation, and CLBlast integration

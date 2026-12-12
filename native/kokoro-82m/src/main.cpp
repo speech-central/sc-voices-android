@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    fprintf(stderr, "[engine] kokoro build: 0.6.38 protocol=3\n");
+    fprintf(stderr, "[engine] kokoro build: 0.6.40 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -504,7 +504,7 @@ int main(int argc, char** argv) {
         startup_marker("phonemizer_end", voice.c_str());
 
         // Protocol v3 pairs every audio/terminal frame with a command ID.
-        std::fprintf(stderr, "ready. protocol=3 build=0.6.38\n");
+        std::fprintf(stderr, "ready. protocol=3 build=0.6.40\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;
@@ -584,7 +584,7 @@ int main(int argc, char** argv) {
                     nnopt_tts_stage("graph_begin tokens=%zu scratch=%zu",
                                     ids.size(), nnopt_gen_scratch_retained_bytes());
                 }
-                try { rc = model.forward_graph(ids, style, pcm, command.rate); }
+                try { rc = model.forward_graph(ids, style, pcm, command.model_rate); }
                 catch (const std::exception& error) {
                     record_inference();
                     if (std::string(error.what()).find("Kokoro scratch-memory safety budget exceeded") != std::string::npos) {
@@ -633,18 +633,18 @@ int main(int argc, char** argv) {
                     finish("ERROR");
                     return 7;
                 }
-                if (command.pitch != 1.f) {
-                    nnopt_tts_stage("pitch_begin ratio=%.4f", command.pitch);
+                if (command.pitch != 1.f || command.time_ratio != 1.0) {
+                    nnopt_tts_stage("audio_adjust_begin pitch=%.4f timeRatio=%.4f", command.pitch, command.time_ratio);
                     const auto pitch_start = diagnostics ? Clock::now() : Clock::time_point{};
                     try {
-                        if (!nnopt_tts::shift_pitch(pcm, command.pitch, nnopt_tts_cancelled)) {
+                        if (!nnopt_tts::adjust_audio(pcm, command.pitch, command.time_ratio, nnopt_tts_cancelled)) {
                             cancelled = true; break;
                         }
                     } catch (const std::exception& error) {
-                        NNOPT_ERROR_FMT("Pitch processing failed: %s", error.what());
+                        NNOPT_ERROR_FMT("Audio adjustment failed: %s", error.what());
                         finish("ERROR"); return 7;
                     }
-                    if (diagnostics) nnopt_tts_stage("pitch_end samples=%zu elapsedMs=%lld",
+                    if (diagnostics) nnopt_tts_stage("audio_adjust_end samples=%zu elapsedMs=%lld",
                         pcm.size(), (long long)(nanos_since(pitch_start) / 1000000));
                 }
                 if (nnopt_tts_cancelled()) { cancelled = true; break; }

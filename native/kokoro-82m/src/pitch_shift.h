@@ -12,8 +12,8 @@ inline float effective_pitch(float requested) {
     return pitch >= 0.98f && pitch <= 1.02f ? 1.f : pitch;
 }
 
-// pitch is already normalized per command. Neutral returns without allocating.
+// time_ratio is output/input duration. Neutral pitch and tempo bypass allocation.
 // Returns false on cancellation; pcm is unchanged until processing succeeds.
-bool shift_pitch(std::vector<int16_t>& pcm, float pitch,
+bool adjust_audio(std::vector<int16_t>& pcm, float pitch, double time_ratio,
                  bool (*cancelled)());
 }

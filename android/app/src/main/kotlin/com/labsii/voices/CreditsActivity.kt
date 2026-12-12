@@ -25,11 +25,11 @@ class CreditsActivity : Activity() {
             setPadding(dp(20), dp(16), dp(20), dp(16))
         }
         root.addView(Button(this).apply {
-            text = "Back"
+            text = getString(R.string.back)
             setOnClickListener { finish() }
         })
         root.addView(TextView(this).apply {
-            text = "Credits and licenses"
+            text = getString(R.string.credits)
             textSize = 26f
             setPadding(0, dp(12), 0, dp(8))
         })

@@ -5,6 +5,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:localeConfig="@xml/locales_config"
         android:allowBackup="false"
         android:extractNativeLibs="true"
         android:hardwareAccelerated="true"
@@ -39,12 +40,12 @@
         <activity
             android:name=".CreditsActivity"
             android:exported="false"
-            android:label="Credits and licenses" />
+            android:label="@string/credits" />
 
         <activity
             android:name=".VoiceSettingsActivity"
             android:exported="true"
-            android:label="Default Kokoro voice" />
+            android:label="@string/default_title" />
 
         <service android:name=".runner.KokoroInferenceService"
             android:exported="false" android:process=":kokoro_inference" />

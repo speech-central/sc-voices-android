@@ -69,11 +69,12 @@ internal object KokoroVoices {
     )
 }
 
-internal fun sampleFor(locale: Locale): String = when (locale.language) {
-    "fr" -> "Bonjour, ceci est un exemple de lecture."
-    "es" -> "Hoy es un buen día para leer."
-    "hi" -> "नमस्ते, आज हम एक कहानी पढ़ेंगे।"
-    "it" -> "Oggi è una bella giornata per leggere."
-    "pt" -> "Hoje é um ótimo dia para ler."
-    else -> "This is a short reading sample."
+// Speech samples follow the requested voice language, independently of the UI locale.
+internal fun sampleResFor(locale: Locale): Int = when (locale.language) {
+    "fr" -> com.labsii.voices.R.string.voice_sample_fr
+    "es" -> com.labsii.voices.R.string.voice_sample_es
+    "hi" -> com.labsii.voices.R.string.voice_sample_hi
+    "it" -> com.labsii.voices.R.string.voice_sample_it
+    "pt" -> com.labsii.voices.R.string.voice_sample_pt
+    else -> com.labsii.voices.R.string.voice_sample_en
 }

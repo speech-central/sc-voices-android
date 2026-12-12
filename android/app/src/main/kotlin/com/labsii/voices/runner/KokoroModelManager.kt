@@ -5,6 +5,7 @@
  */
 package com.labsii.voices.runner
 
+import com.labsii.voices.R
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -33,8 +34,7 @@ import java.net.UnknownHostException
 import java.net.URL
 
 /**
- * Installs Kokoro-82M, its English phonemizer data, and all published US/UK
- * English voices. Downloads are resumable and every file is promoted
+ * Installs Kokoro-82M, its phonemizer data, and the bundled voice catalogue. Downloads are resumable and every file is promoted
  * atomically only after its expected size and checksum have been verified.
  */
 class KokoroModelManager private constructor(private val context: Context) {
@@ -81,7 +81,7 @@ class KokoroModelManager private constructor(private val context: Context) {
                 verifyPackagedRuntime()
                 extractBundledRuntimeFiles()
                 downloadMissingFiles(allowMetered || BASE_DOWNLOADS.first().let { VerifiedFile.isVerified(File(root,it.localPath),it.sizeBytes,it.sha256) })
-                if (!isReady(context)) throw IOException("Kokoro installation did not pass validation")
+                if (!isReady(context)) throw problem(R.string.install_invalid)
                 _state.value = State.Ready
                 context.sendBroadcast(Intent(TextToSpeech.Engine.ACTION_TTS_DATA_INSTALLED))
             } catch (pause: DownloadPaused) {
@@ -127,6 +127,9 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
     }
 
+    private class InstallProblem(message: String) : IOException(message)
+    private fun problem(id: Int, vararg args: Any) = InstallProblem(context.getString(id, *args))
+
     private fun downloadFailureMessage(error: Throwable): String {
         val causes = generateSequence(error) { it.cause }.take(10).toList()
         if (causes.any { it is UnknownHostException || it is SocketException || it is SocketTimeoutException }) {
@@ -134,31 +137,27 @@ class KokoroModelManager private constructor(private val context: Context) {
                 val connectivity = context.getSystemService(ConnectivityManager::class.java)
                 connectivity != null && connectivity.activeNetwork == null
             }.getOrDefault(false)
-            if (offline) return "An internet connection is needed to download the model and voices. Connect to Wi-Fi or mobile data, then tap Retry download."
+            if (offline) return context.getString(R.string.offline_body)
             if (causes.any { it is UnknownHostException || it is SocketException }) {
-                return "Unable to reach the model download server. An internet connection is required. Check your connection, or try another network, then tap Retry download."
+                return context.getString(R.string.server_error)
             }
             if (causes.any { it is SocketTimeoutException }) {
-                return "The download connection timed out. Check your internet connection and tap Retry download. Saved download progress will be reused."
+                return context.getString(R.string.timeout_error)
             }
         }
-        return error.message ?: error.javaClass.simpleName
+        return (error as? InstallProblem)?.message ?: context.getString(R.string.retry_generic)
     }
 
     private fun verifyPackagedRuntime() {
         val binary = File(context.applicationInfo.nativeLibraryDir, NATIVE_BINARY)
         if (!binary.isFile) {
-            throw IOException(
-                "$NATIVE_BINARY is not packaged. Run android/scripts/prepare_assets.sh before building the APK.",
-            )
+            throw problem(R.string.install_invalid)
         }
         for (relative in BUNDLED_FILES) {
             try {
                 context.assets.open("$ASSET_ROOT/$relative").close()
             } catch (_: IOException) {
-                throw IOException(
-                    "Kokoro runtime asset '$relative' is not packaged. Run android/scripts/prepare_assets.sh.",
-                )
+                throw problem(R.string.install_invalid)
             }
         }
     }
@@ -179,7 +178,7 @@ class KokoroModelManager private constructor(private val context: Context) {
             }
             if (!temporary.renameTo(destination)) {
                 temporary.delete()
-                throw IOException("Could not install $relative")
+                throw problem(R.string.file_error, relative)
             }
         }
         VerifiedFile.atomicWrite(File(root, RUNTIME_MARKER), runtimeGeneration(context))
@@ -194,13 +193,13 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
         val remaining = total - completed
         if (remaining > 0L && root.usableSpace in 1L until (remaining + MIN_FREE_SPACE_BYTES)) {
-            throw IOException("Not enough storage for Kokoro (need about ${megabytesRoundedUp(remaining + MIN_FREE_SPACE_BYTES)} MB free)")
+            throw problem(R.string.storage_error, megabytesRoundedUp(remaining + MIN_FREE_SPACE_BYTES))
         }
 
         for (spec in downloads) {
             val destination = File(root, spec.localPath)
             if (destination.isFile && destination.length() == spec.sizeBytes) {
-                _state.value = State.Downloading("Verifying ${spec.label}", completed, total)
+                _state.value = State.Downloading(context.getString(R.string.verify_file, spec.description(context)), completed, total)
                 if (VerifiedFile.isVerified(destination, spec.sizeBytes, spec.sha256) ||
                     VerifiedFile.verify(destination, spec.sizeBytes, spec.sha256)) {
                     VerifiedFile.record(destination, spec.sha256)
@@ -208,7 +207,7 @@ class KokoroModelManager private constructor(private val context: Context) {
                     continue
                 }
                 if (!destination.delete()) {
-                    throw IOException("Could not remove corrupt ${spec.label}")
+                    throw problem(R.string.file_error, destination.name)
                 }
                 completed -= spec.sizeBytes
                 ensureFreeSpace(spec.sizeBytes)
@@ -221,6 +220,7 @@ class KokoroModelManager private constructor(private val context: Context) {
     private fun downloadOne(spec: DownloadSpec, completedBefore: Long, allowMetered: Boolean, total: Long): Long {
         val destination = File(root, spec.localPath)
         destination.parentFile?.mkdirs()
+        val label = spec.description(context)
         val partial = File(destination.parentFile, destination.name + ".part")
         if (partial.length() > spec.sizeBytes) partial.delete()
         if (partial.length() == spec.sizeBytes) {
@@ -246,7 +246,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         try {
             connection.connect()
             val response = connection.responseCode
-            if (response !in 200..299) throw IOException("HTTP $response while downloading ${spec.label}")
+            if (response !in 200..299) throw problem(R.string.http_error, response, destination.name)
             val append = existing > 0L && response == HttpURLConnection.HTTP_PARTIAL
             if (!append) {
                 existing = 0L
@@ -256,7 +256,7 @@ class KokoroModelManager private constructor(private val context: Context) {
             var fileBytes = existing
             var lastReported = fileBytes
             var lastNetworkCheck = SystemClock.elapsedRealtime()
-            _state.value = State.Downloading(spec.label, completedBefore + fileBytes, total)
+            _state.value = State.Downloading(label, completedBefore + fileBytes, total)
             connection.inputStream.use { input ->
                 FileOutputStream(partial, append).use { output ->
                     val buffer = ByteArray(BUFFER_BYTES)
@@ -269,13 +269,13 @@ class KokoroModelManager private constructor(private val context: Context) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         if (count == 0) continue
-                        if (fileBytes + count > spec.sizeBytes) throw IOException("Oversized download: ${spec.label}")
+                        if (fileBytes + count > spec.sizeBytes) throw problem(R.string.integrity_error, destination.name)
                         output.write(buffer, 0, count)
                         fileBytes += count
                         if (fileBytes - lastReported >= PROGRESS_STEP_BYTES || fileBytes == spec.sizeBytes) {
                             lastReported = fileBytes
                             _state.value = State.Downloading(
-                                spec.label,
+                                label,
                                 completedBefore + minOf(fileBytes, spec.sizeBytes),
                                 total,
                             )
@@ -285,9 +285,7 @@ class KokoroModelManager private constructor(private val context: Context) {
                 }
             }
             if (partial.length() != spec.sizeBytes) {
-                throw IOException(
-                    "${spec.label} is incomplete: received ${partial.length()} of ${spec.sizeBytes} bytes",
-                )
+                throw problem(R.string.integrity_error, destination.name)
             }
             verifyChecksum(partial, spec)
             promote(partial, destination)
@@ -300,7 +298,7 @@ class KokoroModelManager private constructor(private val context: Context) {
     }
 
     private fun promote(partial: File, destination: File) {
-        if (!partial.renameTo(destination)) throw IOException("Could not finish ${destination.name}")
+        if (!partial.renameTo(destination)) throw problem(R.string.file_error, destination.name)
     }
 
     private fun notifyVoiceDataChanged(spec: DownloadSpec) {
@@ -311,26 +309,35 @@ class KokoroModelManager private constructor(private val context: Context) {
 
     private fun ensureFreeSpace(bytesNeeded: Long) {
         if (root.usableSpace in 1L until (bytesNeeded + MIN_FREE_SPACE_BYTES)) {
-            throw IOException(
-                "Not enough storage to replace a corrupt Kokoro file " +
-                    "(need about ${megabytesRoundedUp(bytesNeeded + MIN_FREE_SPACE_BYTES)} MB free)",
-            )
+            throw problem(R.string.storage_error, megabytesRoundedUp(bytesNeeded + MIN_FREE_SPACE_BYTES))
         }
     }
 
     private fun verifyChecksum(file: File, spec: DownloadSpec) {
         if (VerifiedFile.verify(file, spec.sizeBytes, spec.sha256)) return
         file.delete()
-        throw IOException("Checksum verification failed for ${spec.label}; retrying will download it again")
+        throw problem(R.string.integrity_error, file.name)
     }
 
     private data class DownloadSpec(
-        val label: String,
+        val labelRes: Int,
         val remotePath: String,
         val localPath: String,
         val sizeBytes: Long,
         val sha256: String,
-    )
+        val voiceName: String? = null,
+    ) {
+        fun description(context: Context): String = when (labelRes) {
+            R.string.file_voice -> context.getString(labelRes, voiceName)
+            R.string.file_language -> {
+                val language = java.util.Locale.forLanguageTag(remotePath.split('/')[1])
+                context.getString(labelRes, language.getDisplayLanguage(context.resources.configuration.locales[0]),
+                    remotePath.substringAfterLast('/'))
+            }
+            R.string.file_pronunciation -> context.getString(labelRes, remotePath.substringAfterLast('/'))
+            else -> context.getString(labelRes)
+        }
+    }
 
     companion object {
         private const val TAG = "KokoroModelManager"
@@ -338,7 +345,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         private const val ASSET_ROOT = "kokoro"
         private const val VOICE_DIRECTORY = "assets/voices/"
         private const val RUNTIME_MARKER = ".bundled_runtime_v1"
-        private const val RUNTIME_VERSION = "0.6.38-protocol3"
+        private const val RUNTIME_VERSION = "0.6.40-protocol3"
         private const val BUFFER_BYTES = 256 * 1024
         private const val PROGRESS_STEP_BYTES = 1024 * 1024
         private const val MIN_FREE_SPACE_BYTES = 32L * 1024L * 1024L
@@ -360,23 +367,23 @@ class KokoroModelManager private constructor(private val context: Context) {
         )
 
         private val BASE_DOWNLOADS = listOf(
-            DownloadSpec("Kokoro model", "model.fp16.bin", "weights/model.fp16.bin", 163_526_820, "94725a9a8f70300e5fc600523bd664960f0fd0126b8ad9349ac28bdb04b77f7c"),
-            DownloadSpec("Kokoro metadata", "model.fp16.meta.json", "weights/model.fp16.meta.json", 120_787, "355b6522bf36c14fc40e618e97f075b3c8c397cd5e6bbca18a2d1529468d39f9"),
-            DownloadSpec("English dictionary", "espeak-lang/en/en_dict", "assets/espeak-ng-data/en_dict", 168_304, "7a559766d239f7642632350d421e2b6f2330cc8f56ec4953e1daf37e5dde34e2"),
-            DownloadSpec("English intonation", "espeak-lang/en/intonations", "assets/espeak-ng-data/intonations", 2_584, "c4ff28c76c30cf7d9f07643e08ec39e68769ef648098269b5c0ab7731218e219"),
-            DownloadSpec("English voice", "espeak-lang/en/lang/gmw/en", "assets/espeak-ng-data/lang/gmw/en", 148, "4c8f40ba654a18e2e5d7837f55db5df294eba3a731cd861d421ea52516c16677"),
-            DownloadSpec("English 029 voice", "espeak-lang/en/lang/gmw/en-029", "assets/espeak-ng-data/lang/gmw/en-029", 355, "d450cc687501aa1c68466958373f2b3acea7eb7b4be0c4f5d04b02ccaed72b95"),
-            DownloadSpec("Scottish voice", "espeak-lang/en/lang/gmw/en-GB-scotland", "assets/espeak-ng-data/lang/gmw/en-GB-scotland", 312, "adbd70bed8594f2ed878121f49a4bd49a41a6564cd1102fc749f92c72c434617"),
-            DownloadSpec("Lancashire voice", "espeak-lang/en/lang/gmw/en-GB-x-gbclan", "assets/espeak-ng-data/lang/gmw/en-GB-x-gbclan", 252, "3d3caf12aa3abeb3e13836dee250e98acff3cd7f08d252559332a6d91bf500c5"),
-            DownloadSpec("Welsh English voice", "espeak-lang/en/lang/gmw/en-GB-x-gbcwmd", "assets/espeak-ng-data/lang/gmw/en-GB-x-gbcwmd", 200, "99136e9688eef0ba1ff874f366ee8dff7090e58bd424aa93d22ee2775f16b8c4"),
-            DownloadSpec("Received Pronunciation voice", "espeak-lang/en/lang/gmw/en-GB-x-rp", "assets/espeak-ng-data/lang/gmw/en-GB-x-rp", 264, "a305a95506b5deef64faf93428690ddfd14da5f3c3f6a23dd0353ccc563e538a"),
-            DownloadSpec("Shavian voice", "espeak-lang/en/lang/gmw/en-Shaw", "assets/espeak-ng-data/lang/gmw/en-Shaw", 124, "11b887abe5b3fa11c2bb760fcf545bdbbd053666869f18c67e6ea9f10facec44"),
-            DownloadSpec("US English voice", "espeak-lang/en/lang/gmw/en-US", "assets/espeak-ng-data/lang/gmw/en-US", 272, "4c5f247313a4206d2d5b2b411b973a007b0617f0633add363a74717aba8d421c"),
-            DownloadSpec("New York voice", "espeak-lang/en/lang/gmw/en-US-nyc", "assets/espeak-ng-data/lang/gmw/en-US-nyc", 285, "62b13f9a239fee09b8ddc230a171ebdcd0cd2f14c4b198ebe0b6f9682ba2f372"),
-            DownloadSpec("Phoneme data", "espeak-lang/en/phondata", "assets/espeak-ng-data/phondata", 600_104, "fbf85d4b2d5ed7f0da20e22a3063cfb2ad0bb36cfb322d5e21a2e9710ad509b7"),
-            DownloadSpec("Phoneme manifest", "espeak-lang/en/phondata-manifest", "assets/espeak-ng-data/phondata-manifest", 22_936, "e9dd3bee1b8453a45d2fa08684f850bc156f2021b45e4cc5d1919409cb1e0647"),
-            DownloadSpec("Phoneme index", "espeak-lang/en/phonindex", "assets/espeak-ng-data/phonindex", 48_270, "e38b0e293efa022f0569280576d15fcef0d1e339471e6d4a314d9b5e2b6afa0f"),
-            DownloadSpec("Phoneme table", "espeak-lang/en/phontab", "assets/espeak-ng-data/phontab", 63_412, "f3158807605f48fe01f5a75ae6d178d1d906a2687166455f458bf1a199ac172d"),
+            DownloadSpec(R.string.file_model, "model.fp16.bin", "weights/model.fp16.bin", 163_526_820, "94725a9a8f70300e5fc600523bd664960f0fd0126b8ad9349ac28bdb04b77f7c"),
+            DownloadSpec(R.string.file_metadata, "model.fp16.meta.json", "weights/model.fp16.meta.json", 120_787, "355b6522bf36c14fc40e618e97f075b3c8c397cd5e6bbca18a2d1529468d39f9"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/en_dict", "assets/espeak-ng-data/en_dict", 168_304, "7a559766d239f7642632350d421e2b6f2330cc8f56ec4953e1daf37e5dde34e2"),
+            DownloadSpec(R.string.file_pronunciation, "espeak-lang/en/intonations", "assets/espeak-ng-data/intonations", 2_584, "c4ff28c76c30cf7d9f07643e08ec39e68769ef648098269b5c0ab7731218e219"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en", "assets/espeak-ng-data/lang/gmw/en", 148, "4c8f40ba654a18e2e5d7837f55db5df294eba3a731cd861d421ea52516c16677"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-029", "assets/espeak-ng-data/lang/gmw/en-029", 355, "d450cc687501aa1c68466958373f2b3acea7eb7b4be0c4f5d04b02ccaed72b95"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-GB-scotland", "assets/espeak-ng-data/lang/gmw/en-GB-scotland", 312, "adbd70bed8594f2ed878121f49a4bd49a41a6564cd1102fc749f92c72c434617"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-GB-x-gbclan", "assets/espeak-ng-data/lang/gmw/en-GB-x-gbclan", 252, "3d3caf12aa3abeb3e13836dee250e98acff3cd7f08d252559332a6d91bf500c5"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-GB-x-gbcwmd", "assets/espeak-ng-data/lang/gmw/en-GB-x-gbcwmd", 200, "99136e9688eef0ba1ff874f366ee8dff7090e58bd424aa93d22ee2775f16b8c4"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-GB-x-rp", "assets/espeak-ng-data/lang/gmw/en-GB-x-rp", 264, "a305a95506b5deef64faf93428690ddfd14da5f3c3f6a23dd0353ccc563e538a"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-Shaw", "assets/espeak-ng-data/lang/gmw/en-Shaw", 124, "11b887abe5b3fa11c2bb760fcf545bdbbd053666869f18c67e6ea9f10facec44"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-US", "assets/espeak-ng-data/lang/gmw/en-US", 272, "4c5f247313a4206d2d5b2b411b973a007b0617f0633add363a74717aba8d421c"),
+            DownloadSpec(R.string.file_language, "espeak-lang/en/lang/gmw/en-US-nyc", "assets/espeak-ng-data/lang/gmw/en-US-nyc", 285, "62b13f9a239fee09b8ddc230a171ebdcd0cd2f14c4b198ebe0b6f9682ba2f372"),
+            DownloadSpec(R.string.file_pronunciation, "espeak-lang/en/phondata", "assets/espeak-ng-data/phondata", 600_104, "fbf85d4b2d5ed7f0da20e22a3063cfb2ad0bb36cfb322d5e21a2e9710ad509b7"),
+            DownloadSpec(R.string.file_pronunciation, "espeak-lang/en/phondata-manifest", "assets/espeak-ng-data/phondata-manifest", 22_936, "e9dd3bee1b8453a45d2fa08684f850bc156f2021b45e4cc5d1919409cb1e0647"),
+            DownloadSpec(R.string.file_pronunciation, "espeak-lang/en/phonindex", "assets/espeak-ng-data/phonindex", 48_270, "e38b0e293efa022f0569280576d15fcef0d1e339471e6d4a314d9b5e2b6afa0f"),
+            DownloadSpec(R.string.file_pronunciation, "espeak-lang/en/phontab", "assets/espeak-ng-data/phontab", 63_412, "f3158807605f48fe01f5a75ae6d178d1d906a2687166455f458bf1a199ac172d"),
         )
 
         private fun languageOf(spec: DownloadSpec): String? = when {
@@ -385,19 +392,20 @@ class KokoroModelManager private constructor(private val context: Context) {
             else -> null
         }
         private val DOWNLOADS = BASE_DOWNLOADS + listOf(
-            DownloadSpec("es es_dict", "espeak-lang/es/es_dict", "assets/espeak-ng-data/es_dict", 49543, "fc93aa40fcddeea4b1b47943d80f2c2c76aad143ad591bea4d287d4002f6a869"),
-            DownloadSpec("es es", "espeak-lang/es/lang/roa/es", "assets/espeak-ng-data/lang/roa/es", 67, "b0931c7b9a1751d35fe81ecdb4ccb26509a3c4d2cb107473546a7923bcf7f82e"),
-            DownloadSpec("fr fr_dict", "espeak-lang/fr/fr_dict", "assets/espeak-ng-data/fr_dict", 63979, "7fea4f08be72e857f26131e89fa71fd11fe242375fc62315e7fe8959d52a06f4"),
-            DownloadSpec("fr fr", "espeak-lang/fr/lang/roa/fr", "assets/espeak-ng-data/lang/roa/fr", 85, "82d2d97d4f6a3f0b6610a45038a66863c2ec126a23f63de5b838e54f603dbfea"),
-            DownloadSpec("hi hi_dict", "espeak-lang/hi/hi_dict", "assets/espeak-ng-data/hi_dict", 92143, "5a68c9532624e57ac845b26ce1e2e5034c4f6353bede46ecbe57e583ec8effd6"),
-            DownloadSpec("hi hi", "espeak-lang/hi/lang/inc/hi", "assets/espeak-ng-data/lang/inc/hi", 25, "2ce608938b91d201f4b68a10cbe99653112ce76050af6d7eed9f341e0f2ea324"),
-            DownloadSpec("it it_dict", "espeak-lang/it/it_dict", "assets/espeak-ng-data/it_dict", 154408, "7ce5b6b4e2ee251516708584267a413a3c02b2fa07cb527a2eb421fbbb3b12cf"),
-            DownloadSpec("it it", "espeak-lang/it/lang/roa/it", "assets/espeak-ng-data/lang/roa/it", 116, "36f88c49bbe77221546f528f31632af1c29dcc265e945cd34f437ad85d99596c"),
-            DownloadSpec("pt pt_dict", "espeak-lang/pt/pt_dict", "assets/espeak-ng-data/pt_dict", 140619, "ba6655f595d14de610eaa954e5f87bf6da914e622763f92a3d987be4fb9a7125"),
-            DownloadSpec("pt pt-BR", "espeak-lang/pt/lang/roa/pt-BR", "assets/espeak-ng-data/lang/roa/pt-BR", 194, "5ad528d8eb9d67fe7365c71e1f475393b939e67495621569f35e6282b6f9d4ea"),
+            DownloadSpec(R.string.file_language, "espeak-lang/es/es_dict", "assets/espeak-ng-data/es_dict", 49543, "fc93aa40fcddeea4b1b47943d80f2c2c76aad143ad591bea4d287d4002f6a869"),
+            DownloadSpec(R.string.file_language, "espeak-lang/es/lang/roa/es", "assets/espeak-ng-data/lang/roa/es", 67, "b0931c7b9a1751d35fe81ecdb4ccb26509a3c4d2cb107473546a7923bcf7f82e"),
+            DownloadSpec(R.string.file_language, "espeak-lang/fr/fr_dict", "assets/espeak-ng-data/fr_dict", 63979, "7fea4f08be72e857f26131e89fa71fd11fe242375fc62315e7fe8959d52a06f4"),
+            DownloadSpec(R.string.file_language, "espeak-lang/fr/lang/roa/fr", "assets/espeak-ng-data/lang/roa/fr", 85, "82d2d97d4f6a3f0b6610a45038a66863c2ec126a23f63de5b838e54f603dbfea"),
+            DownloadSpec(R.string.file_language, "espeak-lang/hi/hi_dict", "assets/espeak-ng-data/hi_dict", 92143, "5a68c9532624e57ac845b26ce1e2e5034c4f6353bede46ecbe57e583ec8effd6"),
+            DownloadSpec(R.string.file_language, "espeak-lang/hi/lang/inc/hi", "assets/espeak-ng-data/lang/inc/hi", 25, "2ce608938b91d201f4b68a10cbe99653112ce76050af6d7eed9f341e0f2ea324"),
+            DownloadSpec(R.string.file_language, "espeak-lang/it/it_dict", "assets/espeak-ng-data/it_dict", 154408, "7ce5b6b4e2ee251516708584267a413a3c02b2fa07cb527a2eb421fbbb3b12cf"),
+            DownloadSpec(R.string.file_language, "espeak-lang/it/lang/roa/it", "assets/espeak-ng-data/lang/roa/it", 116, "36f88c49bbe77221546f528f31632af1c29dcc265e945cd34f437ad85d99596c"),
+            DownloadSpec(R.string.file_language, "espeak-lang/pt/pt_dict", "assets/espeak-ng-data/pt_dict", 140619, "ba6655f595d14de610eaa954e5f87bf6da914e622763f92a3d987be4fb9a7125"),
+            DownloadSpec(R.string.file_language, "espeak-lang/pt/lang/roa/pt-BR", "assets/espeak-ng-data/lang/roa/pt-BR", 194, "5ad528d8eb9d67fe7365c71e1f475393b939e67495621569f35e6282b6f9d4ea"),
         ) + KokoroVoices.all.map { voice ->
             DownloadSpec(
-                label = "${voice.displayName} voice",
+                labelRes = R.string.file_voice,
+                voiceName = voice.displayName,
                 remotePath = voice.remotePath,
                 localPath = voice.localPath,
                 sizeBytes = KokoroVoices.PACK_BYTES,

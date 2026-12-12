@@ -23,6 +23,7 @@ import android.speech.tts.Voice
 import android.util.Log
 import com.labsii.voices.BuildConfig
 import com.labsii.voices.runner.KokoroModelManager
+import com.labsii.voices.runner.KokoroRate
 import com.labsii.voices.runner.KokoroPitch
 import com.labsii.voices.runner.KokoroSession
 import com.labsii.voices.settings.AppSettings
@@ -217,11 +218,9 @@ class AdrenoTtsService : TextToSpeechService() {
                 Log.i(TAG, "KOKORO_PREP stage=text_prepared id=${current.id} " +
                     "chunkChars=${chunks.joinToString(",") { it.length.toString() }}")
             }
-            val speechRate = request.speechRate
-                .takeIf { it > 0 }
-                ?.div(100.0f)
-                ?.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
-                ?: DEFAULT_SPEECH_RATE
+            val speechRate = KokoroRate.requested(request.speechRate / 100f)
+            val modelRate = KokoroRate.model(speechRate)
+            val postTempo = speechRate / modelRate
 
             val pitch = KokoroPitch.effective(request.pitch / 100f)
             if (BuildConfig.DEBUG) Log.i(TAG, "KOKORO_PITCH id=${current.id} " +
@@ -252,6 +251,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     startupElapsedMs += SystemClock.elapsedRealtime() - startupStartedRealMs
                 }
             }
+            val testStartMs = capture?.let { SystemClock.elapsedRealtime() }
             var recoveryAttempted = false
             for (chunk in chunks) {
                 chunkIndex++
@@ -296,7 +296,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     }
                     generationStartedMs = SystemClock.elapsedRealtime()
                 }
-                val timeoutMs = synthesisWatchdog.timeoutMs(chunk.length, speechRate)
+                val timeoutMs = synthesisWatchdog.timeoutMs(chunk.length, modelRate)
                 if (debug != null) Log.i(TAG, "KOKORO_WATCHDOG id=${current.id} " +
                     "chars=${chunk.length} rtf=${synthesisWatchdog.estimatedRtf} timeoutMs=$timeoutMs")
                 try {
@@ -321,7 +321,8 @@ class AdrenoTtsService : TextToSpeechService() {
                     }
                 }
                 if (!current.cancelled.get() && !recoveryAttempted) {
-                    synthesisWatchdog.record(measuredGenerationMs, measuredAudioMs, timeoutMs)
+                    // Normalize the shortened PCM back to model duration for future predictions.
+                    synthesisWatchdog.record(measuredGenerationMs, measuredAudioMs * postTempo, timeoutMs)
                 }
                 if (current.cancelled.get()) {
                     if (BuildConfig.DEBUG) Log.i(TAG, "Cancelled native utterance drained; preserving warm session")
@@ -330,6 +331,9 @@ class AdrenoTtsService : TextToSpeechService() {
             }
 
             if (!current.cancelled.get()) {
+                if (capture != null && testStartMs != null && !recoveryAttempted) {
+                    capture.generationMs = SystemClock.elapsedRealtime() - testStartMs
+                }
                 if (debug != null) Log.i(TAG, "KOKORO_CALLBACK event=done_begin id=${current.id}")
                 callback.done()
                 callbackFinished = true
@@ -481,8 +485,5 @@ class AdrenoTtsService : TextToSpeechService() {
         private const val TAG = "AdrenoTtsService"
         private const val SAMPLE_RATE = 24_000
         private const val DEFAULT_CALLBACK_BUFFER_BYTES = 8 * 1024
-        private const val DEFAULT_SPEECH_RATE = 1.0f
-        private const val MIN_SPEECH_RATE = 0.5f
-        private const val MAX_SPEECH_RATE = 2.0f
     }
 }

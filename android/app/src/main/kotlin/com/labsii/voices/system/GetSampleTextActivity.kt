@@ -22,7 +22,7 @@ class GetSampleTextActivity : Activity() {
                 RESULT_OK,
                 Intent().putExtra(
                     TextToSpeech.Engine.EXTRA_SAMPLE_TEXT,
-                    com.labsii.voices.runner.sampleFor(voice.locale),
+                    getString(com.labsii.voices.runner.sampleResFor(voice.locale)),
                 ),
             )
             Log.i(TAG, "Returned sample text")

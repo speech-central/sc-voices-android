@@ -29,6 +29,7 @@ import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import com.labsii.voices.runner.KokoroDeviceProbe
 import com.labsii.voices.runner.KokoroModelManager
+import com.labsii.voices.runner.SpeechSample
 import com.labsii.voices.runner.KokoroSelfTest
 import com.labsii.voices.settings.AppSettings
 import com.labsii.voices.runner.KokoroWorkerMode
@@ -60,6 +61,10 @@ class MainActivity : Activity() {
     private lateinit var progressPercentView: TextView
     private lateinit var progressBar: LinearProgressIndicator
     private lateinit var retryButton: MaterialButton
+    private var speechSample: SpeechSample? = null
+    private lateinit var experienceCard: View
+    private lateinit var experienceHeader: View
+    private lateinit var readySampleView: TextView
     private lateinit var experienceTitleView: TextView
     private lateinit var experienceRows: LinearLayout
     private lateinit var experienceDetailView: TextView
@@ -89,6 +94,7 @@ class MainActivity : Activity() {
             onboardingComplete = saved.onboardingComplete
             detectedRenderer = saved.testedRenderer
             selfTestPassed = saved.testedGeneration == testGeneration()
+            speechSample = saved.sample.takeIf { selfTestPassed }
             launch { manager.state.collect { renderState(it) } }
             manager.ensureInstalled()
         }
@@ -118,7 +124,7 @@ class MainActivity : Activity() {
             setTypeface(typeface, Typeface.BOLD)
         })
         content.addView(TextView(this).apply {
-            text = "Private, on-device text-to-speech powered by Kokoro and OpenCL."
+            text = getString(R.string.tagline)
             textSize = 16f
             setPadding(0, dp(8), 0, dp(24))
         })
@@ -139,11 +145,10 @@ class MainActivity : Activity() {
 
     private fun buildDownloadScreen(): LinearLayout = screen().apply {
         addView(card(matchParams()) { cardContent ->
-            downloadTitleView = sectionTitle("Download Kokoro")
+            downloadTitleView = sectionTitle(getString(R.string.download_title))
             cardContent.addView(downloadTitleView)
             downloadDescriptionView = bodyText(
-                "Kokoro must be downloaded from the internet once before it can speak. " +
-                    "The model stays in this app's private storage and all synthesis remains on device.",
+                getString(R.string.download_intro),
             )
             cardContent.addView(downloadDescriptionView)
             progressBar = LinearProgressIndicator(this@MainActivity).apply {
@@ -157,7 +162,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.TOP
                 setPadding(0, dp(14), 0, 0)
             }
-            statusView = bodyText("Checking installed files…").apply {
+            statusView = bodyText(getString(R.string.checking)).apply {
                 setPadding(0, 0, dp(12), 0)
             }
             progressTextRow.addView(statusView, weightedParams())
@@ -169,33 +174,34 @@ class MainActivity : Activity() {
             }
             progressTextRow.addView(
                 progressPercentView,
-                LinearLayout.LayoutParams(dp(56), LinearLayout.LayoutParams.WRAP_CONTENT),
+                LinearLayout.LayoutParams(
+                    maxOf(dp(56), kotlin.math.ceil(progressPercentView.paint.measureText(formatPercent(100))).toInt()),
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ),
             )
             cardContent.addView(progressTextRow, matchParams())
-            retryButton = outlinedButton("Retry download").apply {
+            retryButton = outlinedButton(getString(R.string.retry_download)).apply {
                 visibility = View.GONE
                 setOnClickListener { manager.retry() }
             }
             cardContent.addView(retryButton, matchParams(top = 20))
-            diagnosticsButton = outlinedButton("Copy diagnostics").apply {
+            diagnosticsButton = outlinedButton(getString(R.string.copy_diagnostics)).apply {
                 visibility = View.GONE
                 setOnClickListener {
                     getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                        ClipData.newPlainText("SC Kokoro device test", diagnosticText),
+                        ClipData.newPlainText(getString(R.string.clipboard_label), diagnosticText),
                     )
-                    Toast.makeText(this@MainActivity, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, getString(R.string.copied), Toast.LENGTH_SHORT).show()
                 }
             }
             cardContent.addView(diagnosticsButton, matchParams(top = 12))
         })
         alternativeEngineCard = card { cardContent ->
-            cardContent.addView(sectionTitle("Try another voice engine"))
+            cardContent.addView(sectionTitle(getString(R.string.alternative_title)))
             cardContent.addView(bodyText(
-                "If Kokoro cannot generate speech reliably on this device, a less demanding " +
-                    "voice engine may work better. You can try ToBe SAID, another offline " +
-                    "Android text-to-speech engine. Performance and voice quality vary by device.",
+                getString(R.string.alternative_body),
             ))
-            cardContent.addView(primaryButton("View ToBe SAID on Google Play").apply {
+            cardContent.addView(primaryButton(getString(R.string.alternative_link)).apply {
                 setOnClickListener { openAlternativeEngine() }
             }, matchParams(top = 20))
         }.apply { visibility = View.GONE }
@@ -203,19 +209,21 @@ class MainActivity : Activity() {
     }
 
     private fun buildExperienceScreen(): LinearLayout = screen().apply {
-        addView(card(matchParams()) { cardContent ->
-            experienceTitleView = sectionTitle("Checking this device's expected experience…")
+        experienceCard = card(matchParams()) { cardContent ->
+            experienceTitleView = sectionTitle(getString(R.string.checking_experience))
             cardContent.addView(experienceTitleView)
-            cardContent.addView(ratingHeader(), matchParams(top = 16))
+            experienceHeader = ratingHeader()
+            cardContent.addView(experienceHeader, matchParams(top = 16))
             experienceRows = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.VERTICAL }
             cardContent.addView(experienceRows, matchParams())
             experienceDetailView = bodyText("").apply { visibility = View.GONE }
             cardContent.addView(experienceDetailView, matchParams(top = 12))
-        })
+        }
+        addView(experienceCard)
 
         addView(backgroundReadingCard(), matchParams(top = 16))
         addView(speechCentralCard(), matchParams(top = 16))
-        addView(primaryButton("Continue").apply {
+        addView(primaryButton(getString(R.string.next)).apply {
             setOnClickListener {
                 onboardingComplete = true
                 scope.launch { settings.completeOnboarding() }
@@ -226,36 +234,38 @@ class MainActivity : Activity() {
 
     private fun buildReadyScreen(): LinearLayout = screen().apply {
         addView(card(matchParams()) { cardContent ->
-            cardContent.addView(sectionTitle("Kokoro is ready"))
+            cardContent.addView(sectionTitle(getString(R.string.ready)))
             cardContent.addView(bodyText(
-                "All 41 voices in six languages are installed. SC Kokoro is ready to use as an Android text-to-speech engine.",
+                getString(R.string.ready_body),
             ))
+            readySampleView = bodyText("").apply { visibility = View.GONE }
+            cardContent.addView(readySampleView, matchParams(top = 12))
         })
         addView(defaultVoiceCard(), matchParams(top = 16))
         addView(backgroundReadingCard(), matchParams(top = 16))
         addView(speechCentralCard(), matchParams(top = 16))
-        addView(outlinedButton("Credits and licenses").apply {
+        addView(outlinedButton(getString(R.string.credits)).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, CreditsActivity::class.java)) }
         }, matchParams(top = 24))
     }
 
     private fun speechCentralCard(): MaterialCardView = card { cardContent ->
-        cardContent.addView(sectionTitle("A better reading experience"))
+        cardContent.addView(sectionTitle(getString(R.string.reading_title)))
         cardContent.addView(bodyText(
-            "For the best reading experience, we recommend Speech Central. Apps with less advanced buffering may significantly downgrade your experience.",
+            getString(R.string.reading_body),
         ))
-        cardContent.addView(primaryButton("Get Speech Central").apply {
+        cardContent.addView(primaryButton(getString(R.string.get_sc)).apply {
             setOnClickListener { openSpeechCentral() }
         }, matchParams(top = 20))
     }
 
     private fun defaultVoiceCard(): MaterialCardView = card { content ->
-        content.addView(sectionTitle("Default voice"))
-        defaultVoiceView = bodyText("Heart — English (United States)").apply {
+        content.addView(sectionTitle(getString(R.string.default_voice)))
+        defaultVoiceView = bodyText(getString(R.string.voice_locale, "Heart", Locale.US.getDisplayName(resources.configuration.locales[0]))).apply {
             setTypeface(typeface, Typeface.BOLD)
         }
         content.addView(defaultVoiceView)
-        content.addView(primaryButton("Choose voice").apply {
+        content.addView(primaryButton(getString(R.string.choose_voice)).apply {
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, VoiceSettingsActivity::class.java))
             }
@@ -268,9 +278,9 @@ class MainActivity : Activity() {
             val selected = settings.snapshot().defaultVoiceId
             val voice = InstalledKokoroVoiceCatalog(applicationContext).findByVoiceName(selected) ?: InstalledKokoroVoiceCatalog(applicationContext).preferred()
             defaultVoiceView.text = if (voice == null) {
-                "Heart — English (United States)"
+                getString(R.string.voice_locale, "Heart", Locale.US.getDisplayName(resources.configuration.locales[0]))
             } else {
-                "${voice.displayName.removePrefix("Kokoro ")} — ${voice.locale.getDisplayName(Locale.ENGLISH)}"
+                getString(R.string.voice_locale, voice.displayName.removePrefix("Kokoro "), voice.locale.getDisplayName(resources.configuration.locales[0]))
             }
         }
     }
@@ -333,53 +343,56 @@ class MainActivity : Activity() {
     }
 
     private fun renderDeviceExperience(renderer: String?) {
-        val profile = when {
+        val legacyProfile = when {
             renderer?.contains("Adreno", ignoreCase = true) == true && renderer.contains("619") ->
-                DeviceExperience("Expected experience for $renderer", listOf(
-                    Rating("Linear reading", 6.5),
-                    Rating("Non-linear reading", 4.5),
-                    Rating("Instant accessibility feedback", 1.5),
+                DeviceExperience(getString(R.string.experience_for, renderer), listOf(
+                    Rating(getString(R.string.linear), 6.5),
+                    Rating(getString(R.string.nonlinear), 4.5),
+                    Rating(getString(R.string.accessibility), 1.5),
                 ))
             renderer?.contains("Adreno", ignoreCase = true) == true && renderer.contains("620") ->
-                DeviceExperience("Expected experience for $renderer", listOf(
-                    Rating("Linear reading", 9.0),
-                    Rating("Non-linear reading", 6.5),
-                    Rating("Instant accessibility feedback", 2.5),
+                DeviceExperience(getString(R.string.experience_for, renderer), listOf(
+                    Rating(getString(R.string.linear), 9.0),
+                    Rating(getString(R.string.nonlinear), 6.5),
+                    Rating(getString(R.string.accessibility), 2.5),
                 ))
-            renderer != null && listOf(" 730", " 740", " 750", " 830").any(renderer::contains) ->
-                DeviceExperience("Expected experience for $renderer", listOf(
-                    Rating("Linear reading", 10.0),
-                    Rating("Non-linear reading", 7.5),
-                    Rating("Instant accessibility feedback", 3.5),
-                ), "10/10 for linear reading requires verified synthesis at 3× real time or faster.")
-            renderer != null -> DeviceExperience(
-                "Expected experience for $renderer",
-                emptyList(),
-                "This device has not yet been rated.",
-            )
-            else -> DeviceExperience(
-                "Expected experience unavailable",
-                emptyList(),
-                "The OpenCL runtime must be ready before this device can be rated.",
-            )
+            renderer?.contains("Adreno", ignoreCase = true) == true && listOf(" 730", " 740", " 750", " 830").any(renderer::contains) ->
+                DeviceExperience(getString(R.string.experience_for, renderer), listOf(
+                    Rating(getString(R.string.linear), 10.0),
+                    Rating(getString(R.string.nonlinear), 7.5),
+                    Rating(getString(R.string.accessibility), 3.5),
+                ), getString(R.string.rating_note))
+            else -> null
         }
 
-        experienceTitleView.text = profile.title
+        // The A57 reference generated 2.95 s of audio in ~2.07 s once initialized.
+        val reference = if (Build.MODEL == "SM-A576B" &&
+            renderer?.contains("Xclipse 550", ignoreCase = true) == true
+        ) SpeechSample(2950, 2070) else null
+        val measured = (speechSample ?: reference)?.readingEstimateRes()?.let { getString(it) }
+        val profile = if (measured == null) legacyProfile else null
+        readySampleView.text = measured
+        readySampleView.visibility = if (measured == null) View.GONE else View.VISIBLE
+        experienceCard.visibility = if (profile == null && measured == null) View.GONE else View.VISIBLE
+        experienceHeader.visibility = if (profile == null) View.GONE else View.VISIBLE
+        experienceRows.visibility = experienceHeader.visibility
+        experienceTitleView.text = profile?.title ?: getString(R.string.expected)
         experienceRows.removeAllViews()
-        profile.ratings.forEach { experienceRows.addView(ratingRow(it), matchParams(top = 12)) }
-        experienceDetailView.text = profile.detail
-        experienceDetailView.visibility = if (profile.detail.isBlank()) View.GONE else View.VISIBLE
+        profile?.ratings?.forEach { experienceRows.addView(ratingRow(it), matchParams(top = 12)) }
+        val detail = listOfNotNull(profile?.detail?.takeIf { it.isNotBlank() }, measured).joinToString("\n\n")
+        experienceDetailView.text = detail
+        experienceDetailView.visibility = if (detail.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun ratingHeader(): LinearLayout = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         addView(TextView(this@MainActivity).apply {
-            text = "USE CASE"
+            text = getString(R.string.use_case)
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
         }, weightedParams())
         addView(TextView(this@MainActivity).apply {
-            text = "RATING"
+            text = getString(R.string.rating)
             textSize = 12f
             gravity = Gravity.START
             setTypeface(typeface, Typeface.BOLD)
@@ -398,7 +411,7 @@ class MainActivity : Activity() {
         addView(LinearLayout(this@MainActivity).apply {
             orientation = LinearLayout.VERTICAL
             addView(TextView(this@MainActivity).apply {
-                text = "${rating.value.toDisplay()}/10"
+                text = getString(R.string.rating_value, java.text.NumberFormat.getNumberInstance(resources.configuration.locales[0]).format(rating.value))
                 textSize = 16f
                 setTypeface(typeface, Typeface.BOLD)
             })
@@ -420,36 +433,36 @@ class MainActivity : Activity() {
             KokoroModelManager.State.NotInstalled, KokoroModelManager.State.Preparing -> {
                 meteredPromptShown = false
                 showScreen(downloadScreen)
-                downloadTitleView.text = "Download Kokoro"
+                downloadTitleView.text = getString(R.string.download_title)
                 progressBar.visibility = View.VISIBLE
                 progressBar.isIndeterminate = true
                 retryButton.visibility = View.GONE
-                statusView.text = "Checking files and preparing download…"
+                statusView.text = getString(R.string.preparing)
                 progressPercentView.text = ""
             }
             is KokoroModelManager.State.Downloading -> {
                 showScreen(downloadScreen)
-                downloadTitleView.text = "Download Kokoro"
+                downloadTitleView.text = getString(R.string.download_title)
                 progressBar.visibility = View.VISIBLE
                 progressBar.isIndeterminate = false
                 progressBar.progress = state.progress
                 retryButton.visibility = View.GONE
                 statusView.text = "${state.currentFile}\n" +
-                    "${formatBytes(state.bytesDone)} of ${formatBytes(state.bytesTotal)}"
-                progressPercentView.text = "${state.progress}%"
+                    getString(R.string.progress_bytes, formatBytes(state.bytesDone), formatBytes(state.bytesTotal))
+                progressPercentView.text = formatPercent(state.progress)
             }
             KokoroModelManager.State.WaitingForNetwork -> {
                 showDownloadAction(
-                    "Internet connection needed",
-                    "Connect to Wi-Fi or mobile data to download the model and voices. Saved download progress will be reused.",
-                    "Retry download",
+                    getString(R.string.offline),
+                    getString(R.string.offline_body),
+                    getString(R.string.retry_download),
                 ) { manager.retry() }
             }
             is KokoroModelManager.State.WaitingForMeteredApproval -> {
                 showDownloadAction(
-                    "Download when you're ready",
-                    "This connection is metered. Up to ${formatBytes(state.remainingBytes)} remains to download. You can download now or return on Wi-Fi; saved progress will be reused.",
-                    "Download",
+                    getString(R.string.metered_title),
+                    getString(R.string.metered_body, formatBytes(state.remainingBytes)),
+                    getString(R.string.download),
                 ) { confirmMeteredDownload(state.remainingBytes) }
                 if (!meteredPromptShown) confirmMeteredDownload(state.remainingBytes)
             }
@@ -468,9 +481,9 @@ class MainActivity : Activity() {
                     if (testingDevice) return
                     testingDevice = true
                     showScreen(downloadScreen)
-                    downloadTitleView.text = "Testing this device"
-                    downloadDescriptionView.text = "The voice files are installed. We will now check whether this device can generate speech."
-                    statusView.text = "Running a short, silent synthesis test. The first run may take a little longer."
+                    downloadTitleView.text = getString(R.string.testing)
+                    downloadDescriptionView.text = getString(R.string.test_intro)
+                    statusView.text = getString(R.string.test_silent)
                     progressPercentView.text = ""
                     progressBar.visibility = View.VISIBLE
                     progressBar.isIndeterminate = true
@@ -478,11 +491,12 @@ class MainActivity : Activity() {
                     try {
                         val attempts = KokoroRuntimeSelection.test(true, workerMode) { mode ->
                             statusView.text = if (mode == KokoroWorkerMode.EXECUTABLE)
-                                "Testing the standard runtime…" else "Testing Android-service compatibility…"
+                                getString(R.string.test_standard) else getString(R.string.test_service)
                             val capture = KokoroTestCapture.begin(mode)
                             var failure: Exception? = null
                             try {
-                                try { KokoroSelfTest.run(applicationContext, capture) }
+                                var sample: SpeechSample? = null
+                                try { sample = KokoroSelfTest.run(applicationContext, capture) }
                                 catch (problem: Exception) {
                                     if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
                                     failure = problem
@@ -493,7 +507,7 @@ class MainActivity : Activity() {
                                 KokoroRuntimeSelection.Attempt(mode, failure == null, safe, renderer,
                                     "Runtime: ${mode.id}\nReal synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
                                         "Own TTS service entered: ${capture.entered}; request finished: ${capture.finished.isCompleted}\n" +
-                                        "Fallback eligible: $safe\n" + capture.report())
+                                        "Fallback eligible: $safe\n" + capture.report(), sample)
                             } finally { KokoroTestCapture.end(capture) }
                         }
                         val passed = attempts.lastOrNull { it.passed }
@@ -507,25 +521,27 @@ class MainActivity : Activity() {
                             attempts.joinToString("\n\n--- Next attempt ---\n\n") { it.report },
                         ).joinToString("\n")
                         if (passed == null) {
-                            showDownloadAction("Speech test did not complete",
-                                "Models are installed and voices remain available to other apps. " +
-                                    (if (attempts.size == 2) "Both runtimes failed. " else "No working runtime was confirmed. ") +
-                                    "Stop other playback before retrying. Copy diagnostics for details.",
-                                "Retry device test") { scope.launch { renderState(KokoroModelManager.State.Ready) } }
+                            showDownloadAction(getString(R.string.test_failed),
+                                listOf(
+                                    getString(if (attempts.size == 2) R.string.test_both_failed else R.string.test_not_confirmed),
+                                    getString(R.string.test_retry_body),
+                                ).joinToString("\n\n"),
+                                getString(R.string.retry_test)) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
                             diagnosticsButton.visibility = View.VISIBLE
                             alternativeEngineCard.visibility = View.VISIBLE
                             return
                         }
                         val generation = testGeneration(passed.mode)
-                        settings.saveDeviceTest(generation, passed.renderer, passed.mode)
+                        settings.saveDeviceTest(generation, passed.renderer, passed.mode, passed.sample)
+                        speechSample = passed.sample
                         workerMode = passed.mode
                         detectedRenderer = passed.renderer
                         selfTestPassed = true
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
                         diagnosticText += "\nSelection could not be completed: $failure"
-                        showDownloadAction("Could not save device test", "Please retry. ${failure.message ?: "Settings are unavailable."}",
-                            "Retry device test") { scope.launch { renderState(KokoroModelManager.State.Ready) } }
+                        showDownloadAction(getString(R.string.save_failed), getString(R.string.save_retry),
+                            getString(R.string.retry_test)) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
                         diagnosticsButton.visibility = View.VISIBLE
                         return
                     } finally {
@@ -536,7 +552,7 @@ class MainActivity : Activity() {
                 renderDeviceExperience(detectedRenderer)
             }
             is KokoroModelManager.State.Failed -> {
-                showDownloadAction("Download could not complete", state.message, "Retry download") { manager.retry() }
+                showDownloadAction(getString(R.string.download_failed), state.message, getString(R.string.retry_download)) { manager.retry() }
             }
         }
     }
@@ -557,13 +573,12 @@ class MainActivity : Activity() {
         if (meteredDialog?.isShowing == true || isFinishing || isDestroyed) return
         meteredPromptShown = true
         meteredDialog = MaterialAlertDialogBuilder(this)
-            .setTitle("Download using this connection?")
+            .setTitle(getString(R.string.confirm_metered))
             .setMessage(
-                "Voice files need up to ${formatBytes(remainingBytes)} more. " +
-                    "This connection is metered, so mobile data or other charges may apply.",
+                getString(R.string.confirm_body, formatBytes(remainingBytes)),
             )
-            .setPositiveButton("Download") { _, _ -> manager.retry(allowMetered = true) }
-            .setNegativeButton("Not now", null)
+            .setPositiveButton(getString(R.string.download)) { _, _ -> manager.retry(allowMetered = true) }
+            .setNegativeButton(getString(R.string.not_now), null)
             .show()
     }
 
@@ -585,9 +600,9 @@ class MainActivity : Activity() {
         try {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ALTERNATIVE_ENGINE_URL)))
         } catch (_: ActivityNotFoundException) {
-            Toast.makeText(this, "No app can open the Google Play link", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.no_play), Toast.LENGTH_LONG).show()
         } catch (_: SecurityException) {
-            Toast.makeText(this, "Google Play link is unavailable on this device", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.play_unavailable), Toast.LENGTH_LONG).show()
         }
     }
 
@@ -640,8 +655,11 @@ class MainActivity : Activity() {
     private fun weightedParams(): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
 
+    private fun formatPercent(progress: Int): String =
+        java.text.NumberFormat.getPercentInstance(resources.configuration.locales[0]).format(progress / 100.0)
+
     private fun formatBytes(bytes: Long): String =
-        String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
+        getString(R.string.size_mb, bytes / 1_000_000.0)
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
@@ -652,8 +670,6 @@ class MainActivity : Activity() {
         val detail: String = "",
     )
 
-    private fun Double.toDisplay(): String =
-        if (this % 1.0 == 0.0) toInt().toString() else toString()
 
     private companion object {
         const val SPEECH_CENTRAL_URL =

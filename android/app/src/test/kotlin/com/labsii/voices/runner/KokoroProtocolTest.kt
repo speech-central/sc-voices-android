@@ -14,6 +14,13 @@ class KokoroProtocolTest {
             assertEquals("SAY 1 1.000 1.0 Hello", KokoroProtocol.say(1, Float.NaN, "Hello"))
         } finally { Locale.setDefault(old) }
     }
+    @Test fun fastRateSurvivesTheWireAndOnlyModelWorkIsCappedAtTwo() {
+        assertEquals("SAY 7 3.500 1.0 Read", KokoroProtocol.say(7, 3.5f, "Read"))
+        assertEquals("SAY 7 6.000 1.0 Read", KokoroProtocol.say(7, 10f, "Read"))
+        assertEquals("SAY 7 0.500 1.0 Read", KokoroProtocol.say(7, 0.25f, "Read"))
+        assertEquals(2f, KokoroRate.model(3.5f), 0f)
+        assertEquals(1.5f, KokoroRate.model(1.5f), 0f)
+    }
     @Test fun pitchNeutralBandAndDecimals() {
         for (pitch in listOf(0.98f, 1f, 1.02f, Float.NaN, Float.POSITIVE_INFINITY, 0f, -1f)) {
             assertEquals("SAY 1 1.000 1.0 Hello", KokoroProtocol.say(1, 1f, "Hello", pitch))

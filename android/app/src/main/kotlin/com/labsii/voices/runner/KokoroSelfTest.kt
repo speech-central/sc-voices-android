@@ -12,8 +12,27 @@ import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
+
+internal data class SpeechSample(val audioMs: Long, val elapsedMs: Long) {
+    fun readingEstimateRes(): Int {
+        val speed = audioMs.toDouble() / elapsedMs
+        return when {
+            speed >= 1.25 -> com.labsii.voices.R.string.estimate_fast
+            speed >= 1.0 -> com.labsii.voices.R.string.estimate_near
+            speed >= 0.8 -> com.labsii.voices.R.string.estimate_slow
+            else -> com.labsii.voices.R.string.estimate_export
+        }
+    }
+
+    companion object {
+        fun valid(audioMs: Long?, elapsedMs: Long?): SpeechSample? =
+            if (audioMs != null && audioMs > 0 && elapsedMs != null && elapsedMs > 0)
+                SpeechSample(audioMs, elapsedMs) else null
+    }
+}
 
 /** Tests real synthesis through the shared Android service, not a second GPU worker. */
 internal object KokoroSelfTest {
@@ -22,6 +41,7 @@ internal object KokoroSelfTest {
         val initialized = CompletableDeferred<Int>()
         val finished = CompletableDeferred<Unit>()
         val audible = AtomicBoolean()
+        val pcmBytes = AtomicLong()
         val utteranceId = "self-test-${UUID.randomUUID()}"
         val output = File.createTempFile("kokoro-self-test-", ".wav", context.cacheDir)
         val tts = TextToSpeech(context.applicationContext, { initialized.complete(it) }, context.packageName)
@@ -38,6 +58,7 @@ internal object KokoroSelfTest {
                     override fun onStart(id: String?) = Unit
                     override fun onAudioAvailable(id: String?, audio: ByteArray?) {
                         if (id != utteranceId || audio == null) return
+                        pcmBytes.addAndGet(audio.size.toLong())
                         var index = 0
                         while (index + 1 < audio.size) {
                             val sample = ((audio[index].toInt() and 255) or (audio[index + 1].toInt() shl 8)).toShort().toInt()
@@ -59,11 +80,13 @@ internal object KokoroSelfTest {
                         if (id == utteranceId) finished.completeExceptionally(Interrupted())
                     }
                 })
-                if (tts.synthesizeToFile(sampleFor(voice.locale), Bundle().apply { putString(KokoroTestCapture.PARAM, capture.token) }, output, utteranceId) != TextToSpeech.SUCCESS)
+                if (tts.synthesizeToFile(context.getString(sampleResFor(voice.locale)), Bundle().apply { putString(KokoroTestCapture.PARAM, capture.token) }, output, utteranceId) != TextToSpeech.SUCCESS)
                     throw IOException("Android rejected the compatibility test")
                 finished.await()
                 if (!capture.entered) throw IOException("The test was not handled by SC Kokoro")
                 if (!audible.get() || output.length() <= 44) throw IOException("The driver returned empty or silent audio")
+                // Our service emits 24 kHz mono PCM16: 48 bytes per millisecond.
+                SpeechSample.valid(pcmBytes.get() / 48L, capture.generationMs)
             }
         } finally {
             tts.stop()

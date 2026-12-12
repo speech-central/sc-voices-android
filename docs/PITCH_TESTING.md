@@ -1,7 +1,7 @@
 # Pitch listening check — introduced in 0.6.27 (44)
 
 Build the source in Android Studio and install as usual. The native ready
-banner must report `protocol=3 build=0.6.31` for the current test build;
+banner must report `protocol=3 build=0.6.40` for the current test build;
 an old v2 worker is rejected
 rather than treating the new pitch number as text. Verified model downloads
 can be reused. The vendored pitch dependency needs no separate download.
@@ -13,11 +13,11 @@ in `SynthesisRequest.pitch`. The engine converts that value to a ratio.
 The internal policy/protocol supports float values without additional rounding;
 precision already lost at Android's public TTS boundary cannot be recovered.
 
-- 0.98 through 1.02, inclusive: bypass, unchanged PCM, no processor allocation.
+- 0.98 through 1.02, inclusive: bypass at native rates; unchanged PCM and no processor allocation.
 - Other valid ratios: literal pitch shift, clamped to 0.76–1.24. No softened mapping.
 - Invalid or nonpositive values: neutral 1.0.
-- Sample rate remains 24 kHz. Processing preserves the generated sample count.
-- Kokoro continues to control speech rate. There is no automatic rising question
+- Sample rate remains 24 kHz. Pitch adjustment alone preserves the generated sample count.
+- Kokoro controls rates from 0.5× to 2×. For 2×–6× requests, the processor uses the 2× waveform and an output/input duration ratio of 2/requested rate in the same pass as any pitch adjustment. There is no automatic rising question
   or exclamation contour and no change to phonemization in this release.
 
 Rubber Band 4.0.0 R3 processes each existing native audio chunk in offline mode
@@ -53,12 +53,14 @@ The short neutral band has a small step at its boundaries; this is intentional.
 There are no stepped pitch levels outside it. Extreme requests clamp instead
 of producing a cartoon-like effect; the accepted endpoints still need listening.
 
+For a tempo comparison, export the same paragraph at 2×, 3×, 4× and 6×. Relative to the 2× file, expect approximately 2/3, 1/2 and 1/3 of its duration. Listen for intact word endings and stable voice pitch.
+
 ## Timing and validation
 
 In debug builds, `KOKORO_PITCH` logs requested/effective ratios and
-`KOKORO_STAGE ... pitch_end ... elapsedMs=` reports post-processing time.
+`KOKORO_STAGE ... audio_adjust_end ... elapsedMs=` reports post-processing time.
 Existing inference timing excludes this extra stage; total request time and
-the synthesis watchdog include it. Neutral requests have no pitch stage.
+the synthesis watchdog include it. Native-rate requests at neutral pitch skip this stage.
 Do not infer Android performance from host timings.
 
 Run `scripts/test_native_pitch.sh` for actual-processor tests: known-frequency

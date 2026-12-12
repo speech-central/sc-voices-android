@@ -1,3 +1,11 @@
+# 0.6.40 (60) — Faster reading
+
+Android TTS clients can request speeds up to 6×. Above 2×, Kokoro generates at 2× and shortens the audio without raising the requested pitch. Rates below 0.5× still use the native 0.5× minimum. Applies to playback and file export.
+
+# 0.6.39 (59) — Localized interface
+
+Adds Spanish, French, Hindi, Italian and Brazilian Portuguese interface translations alongside English, including setup, voice selection and reading estimates.
+
 # 0.6.38 (58) — Automatic GPU compatibility fallback
 
 Retains all six languages and 41 voices. Setup tries the standard executable first. After an eligible failed speech test it tries the private Android service once and saves the successful host for reading. The beta demonstrated this fallback on the SM-A576B (Xclipse 550, Android 16).

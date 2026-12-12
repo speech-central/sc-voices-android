@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+  <string name="voice_sample_fr" translatable="false">Bonjour, ceci est un exemple de lecture.</string>
+  <string name="voice_sample_es" translatable="false">Hoy es un buen día para leer.</string>
+  <string name="voice_sample_hi" translatable="false">नमस्ते, आज हम एक कहानी पढ़ेंगे।</string>
+  <string name="voice_sample_it" translatable="false">Oggi è una bella giornata per leggere.</string>
+  <string name="voice_sample_pt" translatable="false">Hoje é um ótimo dia para ler.</string>
+  <string name="voice_sample_en" translatable="false">This is a short reading sample.</string>
+</resources>

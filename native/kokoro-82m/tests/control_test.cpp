@@ -12,7 +12,10 @@ extern "C" cl_int CL_API_CALL clReleaseMemObject(cl_mem m) { ++releases; delete 
 int main() {
     TtsCommand command;
     assert(tts_parse_say("SAY 1 1.25 0.76 A regular sentence.", command));
-    assert(command.id == 1 && command.rate == 1.25f && command.pitch == 0.76f && command.text == "A regular sentence.");
+    assert(command.id == 1 && command.model_rate == 1.25f && command.time_ratio == 1.0 && command.pitch == 0.76f && command.text == "A regular sentence.");
+    assert(tts_parse_say("SAY 2 3 1 Fast.", command) && command.model_rate == 2.f && command.time_ratio == 2.0/3);
+    assert(tts_parse_say("SAY 3 12 1 Faster.", command) && command.model_rate == 2.f && command.time_ratio == 1.0/3);
+    assert(tts_parse_say("SAY 4 0.25 1 Slow.", command) && command.model_rate == 0.5f && command.time_ratio == 1.0);
     assert(!tts_parse_say("SAY -1 1 1 Bad.", command));
     assert(!tts_parse_say("SAY 1 nan 1 Bad.", command));
     assert(!tts_parse_say("SAY 0 1 1 Bad.", command));

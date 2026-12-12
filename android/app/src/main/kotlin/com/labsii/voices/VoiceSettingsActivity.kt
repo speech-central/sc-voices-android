@@ -23,7 +23,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 /** Settings activity advertised to Android for clients without a voice picker. */
 class VoiceSettingsActivity : Activity() {
@@ -44,8 +43,8 @@ class VoiceSettingsActivity : Activity() {
 
     private fun buildLoadingScreen(): View = ScrollView(this).apply {
         addView(content().apply {
-            addView(title("Default Kokoro voice"))
-            addView(body("Loading installed voices…"))
+            addView(title(getString(R.string.default_title)))
+            addView(body(getString(R.string.loading)))
         })
     }
 
@@ -56,16 +55,15 @@ class VoiceSettingsActivity : Activity() {
             ?: voices.firstOrNull()?.id
             ?: AppSettings.DEFAULT_VOICE_ID
         val root = content().apply {
-            addView(title("Default Kokoro voice"))
+            addView(title(getString(R.string.default_title)))
             addView(body(
-                "This voice is used by apps that do not choose a Kokoro voice themselves. " +
-                    "A voice explicitly selected by an app still takes priority.",
+                getString(R.string.default_body),
             ))
         }
         if (voices.isEmpty()) {
-            root.addView(body("Install and verify Kokoro voices in SC Kokoro before choosing a default."), params(20))
+            root.addView(body(getString(R.string.install_first)), params(20))
             root.addView(MaterialButton(this).apply {
-                text = "Open SC Kokoro"
+                text = getString(R.string.open_app)
                 setOnClickListener {
                     packageManager.getLaunchIntentForPackage(packageName)?.let(::startActivity)
                 }
@@ -73,7 +71,7 @@ class VoiceSettingsActivity : Activity() {
         } else {
             val group = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
             voices.groupBy { it.locale }.forEach { (locale, groupVoices) ->
-                addVoiceGroup(group, locale.getDisplayName(Locale.ENGLISH), groupVoices, selected)
+                addVoiceGroup(group, locale.getDisplayName(resources.configuration.locales[0]), groupVoices, selected)
             }
             root.addView(group, params(16))
             group.setOnCheckedChangeListener { _, checkedId ->
@@ -81,7 +79,7 @@ class VoiceSettingsActivity : Activity() {
                     ?: return@setOnCheckedChangeListener
                 scope.launch {
                     settings.setDefaultVoice(voiceId)
-                    Toast.makeText(this@VoiceSettingsActivity, "Default voice saved", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@VoiceSettingsActivity, getString(R.string.saved), Toast.LENGTH_SHORT).show()
                 }
             }
         }

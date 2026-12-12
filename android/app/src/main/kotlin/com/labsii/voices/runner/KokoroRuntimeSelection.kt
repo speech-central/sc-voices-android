@@ -4,7 +4,7 @@ package com.labsii.voices.runner
 /** Only explicit compatibility tests may select a fallback, never ordinary reading. */
 internal object KokoroRuntimeSelection {
     data class Attempt(val mode: KokoroWorkerMode, val passed: Boolean, val retrySafe: Boolean,
-                       val renderer: String?, val report: String)
+                       val renderer: String?, val report: String, val sample: SpeechSample? = null)
     suspend fun test(automatic: Boolean, selected: KokoroWorkerMode,
                      run: suspend (KokoroWorkerMode) -> Attempt): List<Attempt> {
         val first = run(if (automatic) KokoroWorkerMode.EXECUTABLE else selected)

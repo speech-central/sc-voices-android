@@ -36,7 +36,7 @@ internal object KokoroProtocol {
         require(id > 0)
         val clean = text.replace(Regex("[\\r\\n\\u0000]+"), " ").trim()
         require(clean.isNotEmpty() && clean.toByteArray(Charsets.UTF_8).size <= 12_000)
-        val speed = if (rate.isFinite()) rate.coerceIn(0.5f, 2.0f) else 1.0f
+        val speed = KokoroRate.requested(rate)
         val adjustedPitch = KokoroPitch.effective(pitch)
         return "SAY %d %.3f %s %s".format(Locale.ROOT, id, speed, adjustedPitch.toString(), clean)
     }

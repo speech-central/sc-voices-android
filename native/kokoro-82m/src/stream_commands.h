@@ -16,7 +16,7 @@
 #include <thread>
 #include <unistd.h>
 
-struct TtsCommand { uint64_t id = 0; float rate = 1; float pitch = 1; std::string text; };
+struct TtsCommand { uint64_t id = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text; };
 
 inline bool tts_parse_id(const std::string& text, uint64_t& id) {
     const auto r = std::from_chars(text.data(), text.data() + text.size(), id);
@@ -36,7 +36,9 @@ inline bool tts_parse_say(const std::string& line, TtsCommand& out) {
     out.pitch = nnopt_tts::effective_pitch(requested_pitch);
     std::getline(input >> std::ws, out.text);
     if (out.text.empty() || out.text.size() > 12000 || out.text.find('\0') != std::string::npos) return false;
-    out.rate = std::max(0.5f, std::min(2.0f, speed));
+    const float requested = speed > 0 ? std::clamp(speed, 0.5f, 6.0f) : 1.0f;
+    out.model_rate = std::min(2.0f, requested);
+    out.time_ratio = double(out.model_rate) / requested;
     return true;
 }
 
