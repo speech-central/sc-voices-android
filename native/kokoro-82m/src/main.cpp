@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    fprintf(stderr, "[engine] kokoro build: 0.6.40 protocol=3\n");
+    fprintf(stderr, "[engine] kokoro build: 0.6.42 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -478,7 +478,7 @@ int main(int argc, char** argv) {
     //   stderr: KOKORO_PCM_BEGIN <id> <n_samples> 24000 (flushed BEFORE PCM)
     //   stdout: <n_samples> int16 LE samples            (flushed)
     //   ...one BEGIN+PCM pair per chunk...
-    //   stderr: KOKORO_UTT_END <id> OK|CANCELLED|ERROR
+    //   stderr: KOKORO_UTT_END <id> OK|CANCELLED|ERROR|NONFINITE
     // Readiness: prints `ready.` on stderr once, after model + phonemizer init.
     // A blank line or EOF exits the REPL cleanly.
     if (serve_stream_mode) {
@@ -504,7 +504,7 @@ int main(int argc, char** argv) {
         startup_marker("phonemizer_end", voice.c_str());
 
         // Protocol v3 pairs every audio/terminal frame with a command ID.
-        std::fprintf(stderr, "ready. protocol=3 build=0.6.40\n");
+        std::fprintf(stderr, "ready. protocol=3 build=0.6.42\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;
@@ -627,6 +627,9 @@ int main(int argc, char** argv) {
                         finish("ERROR"); return 7;
                     }
                     continue;
+                }
+                if (rc == NNOPT_NONFINITE_GENERATOR) {
+                    finish("NONFINITE"); return 7;
                 }
                 if (rc != 0 || pcm.empty() || pcm.size() > 1440000) {
                     NNOPT_ERROR_FMT("Synthesis failed rc=%d samples=%zu", rc, pcm.size());

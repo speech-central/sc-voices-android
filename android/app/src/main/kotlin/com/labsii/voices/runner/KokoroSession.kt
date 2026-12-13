@@ -49,6 +49,7 @@ class KokoroSession internal constructor(
         LOW("low"),
     }
     class StartupDeadlineException(message: String) : IOException(message)
+    class NonFiniteGeneratorException(val samples: Int) : IOException("Non-finite generator output after $samples samples")
     class InferenceDeadlineException(message: String) : IOException(message)
 
     constructor(context: Context, diagnosticsEnabled: Boolean = false) : this(
@@ -73,7 +74,13 @@ class KokoroSession internal constructor(
     private var idleRetirement: ScheduledFuture<*>? = null
     private val ids = AtomicLong()
 
-    class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?) {
+    class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?,
+        internal var profile: GeneratorProfile, internal val deviceTest: Boolean,
+    ) {
+        internal var measureFixture = false
+        internal var emittedPcm = false
+        internal var retried = false
+        internal var recovered = false
         val cancelled = AtomicBoolean()
         internal var fallback: ScheduledFuture<*>? = null
     }
@@ -136,12 +143,17 @@ class KokoroSession internal constructor(
         var commandId: Long? = null // protected by the session lock
     }
 
-    fun beginRequest(mode: KokoroWorkerMode = KokoroWorkerMode.EXECUTABLE, evidence: ((String) -> Unit)? = null): Request = synchronized(lock) {
+    fun beginRequest(
+        mode: KokoroWorkerMode = KokoroWorkerMode.EXECUTABLE,
+        evidence: ((String) -> Unit)? = null,
+        profile: GeneratorProfile = GeneratorProfile.STANDARD,
+        deviceTest: Boolean = false,
+    ): Request = synchronized(lock) {
         check(!closed) { "Kokoro session is closed" }
         check(active == null) { "Concurrent Kokoro requests are not supported" }
         idleRetirement?.cancel(false)
         idleRetirement = null
-        Request(ids.incrementAndGet(), mode, evidence).also { active = it; bound = null }
+        Request(ids.incrementAndGet(), mode, evidence, profile, deviceTest).also { active = it; bound = null }
     }
 
     internal suspend fun awaitTestRetirement(): Boolean {
@@ -161,6 +173,7 @@ class KokoroSession internal constructor(
         if (active === request) {
             request.fallback?.cancel(false)
             active = null
+            if (request.deviceTest) bound?.let { retire(it, "device test complete") }
             bound?.evidence = null
             bound = null
             worker?.takeIf { it.process.isAlive && !it.retiring.get() }?.let { idleWorker ->
@@ -254,7 +267,7 @@ class KokoroSession internal constructor(
         if (aborted()) return
         startupStage(attempt, "voice_files")
         // A repaired file must not reuse a worker holding the old contents.
-        val voiceKey = "${request.mode.id}|$voicePackPath|$phonemizerVoice|" +
+        val voiceKey = "${request.mode.id}|${request.profile.id}|${request.deviceTest}|${request.measureFixture}|$voicePackPath|$phonemizerVoice|" +
             "${File(cwd, voicePackPath).lastModified()}|" +
             "${File(cwd, "weights/model.fp16.bin").lastModified()}|${priority.setting}"
         val previous = synchronized(lock) {
@@ -306,6 +319,8 @@ class KokoroSession internal constructor(
         builder.environment().apply {
             put("LD_LIBRARY_PATH", "$nativeLibDir:/vendor/lib64:/system/lib64")
             put("NNOPT_GPU_FP32_GENERATOR", "1")
+            put("NNOPT_GENERATOR_PROFILE", request.profile.id)
+            put("NNOPT_GENERATOR_PROBE", if (request.deviceTest && request.measureFixture) "heart1" else "off")
             put("NNOPT_PRE_ALLOC_WEIGHTS", "1")
             put("NNOPT_VERIFY_WEIGHTS", "0")
             put("NNOPT_QCOM_PRIORITY", priority.setting)
@@ -340,6 +355,36 @@ class KokoroSession internal constructor(
         }
         startupStage(attempt, "ready")
         if (diagnosticsEnabled) Log.i(TAG, "Kokoro ready: protocol=3 priority=${priority.setting}")
+    }
+
+    // A native numerical failure and the existing deadline recovery share one retry per utterance.
+    // Setup owns its own bounded A/C comparison; it must observe the requested mode unmodified.
+    internal suspend fun speakWithRecovery(
+        request: Request, voicePackPath: String, phonemizerVoice: String, text: String, speechRate: Float,
+        timing: DebugTiming?, timeoutMs: Long, pitch: Float, onAudio: (PcmAudio) -> Unit,
+    ) {
+        var delivered = false
+        try {
+            speak(request, text, speechRate, timing, timeoutMs, pitch) {
+                delivered = true
+                request.emittedPcm = true
+                onAudio(it)
+            }
+        } catch (failure: IOException) {
+            if (request.deviceTest || request.cancelled.get() || request.retried || delivered) throw failure
+            val numerical = failure is NonFiniteGeneratorException && failure.samples == 0 &&
+                request.profile == GeneratorProfile.STANDARD
+            if ((numerical && request.emittedPcm) || (!numerical && failure !is InferenceDeadlineException)) throw failure
+            request.retried = true
+            if (numerical) request.profile = GeneratorProfile.COMPATIBLE
+            Log.w(TAG, "KOKORO_RETRY cause=${failure.javaClass.simpleName} profile=${request.profile.id}")
+            // speak already retired the old worker. start waits for its exit.
+            start(request, voicePackPath, phonemizerVoice)
+            if (request.cancelled.get()) return
+            speak(request, text, speechRate, timing, if (numerical) maxOf(30_000L, timeoutMs) else timeoutMs,
+                pitch) { request.emittedPcm = true; onAudio(it) }
+            request.recovered = numerical && !request.cancelled.get()
+        }
     }
 
     /** Pipe reads live on the reader thread, so timeout also covers partial PCM. */
@@ -402,6 +447,7 @@ class KokoroSession internal constructor(
                         }
                         is KokoroProtocol.End -> {
                             when (event.status) {
+                                "NONFINITE" -> throw NonFiniteGeneratorException(totalSamples)
                                 "OK" -> if (totalSamples == 0) throw IOException("Kokoro produced no audio")
                                 "CANCELLED" -> if (!request.cancelled.get()) throw IOException("Unexpected native cancellation")
                                 else -> throw IOException(

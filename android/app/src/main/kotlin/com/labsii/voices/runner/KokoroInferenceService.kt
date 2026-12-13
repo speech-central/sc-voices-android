@@ -80,7 +80,7 @@ class KokoroInferenceService : Service() {
         internal const val STARTED = 3
         internal const val EXITING = 4
         internal const val REJECTED = 5
-        internal val ENV_KEYS = setOf("NNOPT_GPU_FP32_GENERATOR", "NNOPT_PRE_ALLOC_WEIGHTS", "NNOPT_VERIFY_WEIGHTS",
+        internal val ENV_KEYS = setOf("NNOPT_GENERATOR_PROFILE", "NNOPT_GENERATOR_PROBE", "NNOPT_GPU_FP32_GENERATOR", "NNOPT_PRE_ALLOC_WEIGHTS", "NNOPT_VERIFY_WEIGHTS",
             "NNOPT_QCOM_PRIORITY", "NNOPT_RECORD", "NNOPT_COOPERATIVE", "NNOPT_DIAGNOSTICS")
     }
 }

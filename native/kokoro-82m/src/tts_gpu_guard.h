@@ -8,6 +8,9 @@
 #include <ctime>
 #include <unistd.h>
 
+// Private graph result. It must not collide with an OpenCL error code.
+constexpr int NNOPT_NONFINITE_GENERATOR = -70001;
+
 inline bool nnopt_tts_stage_diagnostics() {
     static const bool enabled = [] {
         const char* value = std::getenv("NNOPT_DIAGNOSTICS");

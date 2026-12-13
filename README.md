@@ -15,7 +15,7 @@ The application and Android TTS engine use the short display name **SC Kokoro**.
 0.98–1.02 leave pitch unchanged.
 See [pitch listening checks](docs/PITCH_TESTING.md).
 
-Package ID: `com.labsii.voices`. Version: **0.6.40 (60)**.
+Package ID: `com.labsii.voices`. Version: **0.6.42 (63)**.
 
 Requires **Android 11 (API 30)** or newer, matching Speech Central, and an
 ARM64-capable Android system. This is a distribution baseline, not a guarantee
@@ -65,6 +65,10 @@ Every downloaded file is checked against a SHA-256 digest pinned to the same
 repository revision before it is installed. A mismatching cached file is
 discarded and downloaded again. After validation, the app broadcasts that new
 TTS data is available.
+
+## Compatibility mode
+
+Leave **Compatibility mode** on **Automatic** for normal reading. Setup tests real speech on the device. It keeps the standard generator when synthesis succeeds without evidence of that fault, and can select compatibility mode when it confirms a known generator fault. If speech still sounds distorted, choose **Change mode → Use compatibility mode**. Switching back to Automatic restores the tested choice. Selection of the private Android service remains automatic.
 
 ## Background reading
 

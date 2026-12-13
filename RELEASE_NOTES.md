@@ -1,3 +1,7 @@
+# 0.6.42 (63) — Compatibility mode
+
+Regular release following 0.6.40 (60) and 0.6.41-beta2 (62). A new **Compatibility mode** setting lets listeners override Automatic if speech sounds distorted. Setup checks the fixed reading sample for the generator problem reported on a Samsung Xclipse GPU. It keeps a working standard result when the comparison is inconclusive. During reading a specific numerical failure before any audio can be retried once. Service-host fallback stays automatic. The diagnostic comparison screen and audio exports are not part of this release.
+
 # 0.6.40 (60) — Faster reading
 
 Android TTS clients can request speeds up to 6×. Above 2×, Kokoro generates at 2× and shortens the audio without raising the requested pitch. Rates below 0.5× still use the native 0.5× minimum. Applies to playback and file export.

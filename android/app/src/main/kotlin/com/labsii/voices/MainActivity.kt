@@ -32,6 +32,10 @@ import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.SpeechSample
 import com.labsii.voices.runner.KokoroSelfTest
 import com.labsii.voices.settings.AppSettings
+import com.labsii.voices.settings.GeneratorSetting
+import com.labsii.voices.runner.GeneratorProfile
+import com.labsii.voices.runner.GeneratorSelection
+import com.labsii.voices.runner.GeneratorTrial
 import com.labsii.voices.runner.KokoroWorkerMode
 import com.labsii.voices.runner.KokoroTestCapture
 import com.labsii.voices.runner.KokoroRuntimeSelection
@@ -80,6 +84,10 @@ class MainActivity : Activity() {
     private lateinit var diagnosticsButton: MaterialButton
     private lateinit var alternativeEngineCard: MaterialCardView
     private var diagnosticText = ""
+    private var generatorSetting = GeneratorSetting()
+    private var savingMode = false
+    private lateinit var failedTestCompatibility: MaterialCardView
+    private val compatibilityViews = mutableListOf<Pair<TextView, MaterialButton>>()
     private val backgroundReadingCards = mutableListOf<Pair<TextView, MaterialButton>>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -93,8 +101,21 @@ class MainActivity : Activity() {
             workerMode = saved.workerMode
             onboardingComplete = saved.onboardingComplete
             detectedRenderer = saved.testedRenderer
-            selfTestPassed = saved.testedGeneration == testGeneration()
+            generatorSetting = saved.generator
+            refreshCompatibility()
+            selfTestPassed = saved.testedGeneration == testGeneration() &&
+                (saved.generator.force || saved.generator.autoVerified)
             speechSample = saved.sample.takeIf { selfTestPassed }
+            launch {
+                settings.snapshots.collect { snapshot ->
+                    generatorSetting = snapshot.generator
+                    refreshCompatibility()
+                    if (selfTestPassed) {
+                        speechSample = snapshot.sample
+                        renderDeviceExperience(detectedRenderer)
+                    }
+                }
+            }
             launch { manager.state.collect { renderState(it) } }
             manager.ensureInstalled()
         }
@@ -185,15 +206,7 @@ class MainActivity : Activity() {
                 setOnClickListener { manager.retry() }
             }
             cardContent.addView(retryButton, matchParams(top = 20))
-            diagnosticsButton = outlinedButton(getString(R.string.copy_diagnostics)).apply {
-                visibility = View.GONE
-                setOnClickListener {
-                    getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                        ClipData.newPlainText(getString(R.string.clipboard_label), diagnosticText),
-                    )
-                    Toast.makeText(this@MainActivity, getString(R.string.copied), Toast.LENGTH_SHORT).show()
-                }
-            }
+            diagnosticsButton = diagnosticsButton().apply { visibility = View.GONE }
             cardContent.addView(diagnosticsButton, matchParams(top = 12))
         })
         alternativeEngineCard = card { cardContent ->
@@ -205,6 +218,8 @@ class MainActivity : Activity() {
                 setOnClickListener { openAlternativeEngine() }
             }, matchParams(top = 20))
         }.apply { visibility = View.GONE }
+        failedTestCompatibility = compatibilityCard().apply { visibility = View.GONE }
+        addView(failedTestCompatibility, matchParams(top = 16))
         addView(alternativeEngineCard, matchParams(top = 16))
     }
 
@@ -221,6 +236,7 @@ class MainActivity : Activity() {
         }
         addView(experienceCard)
 
+        addView(compatibilityCard(), matchParams(top = 16))
         addView(backgroundReadingCard(), matchParams(top = 16))
         addView(speechCentralCard(), matchParams(top = 16))
         addView(primaryButton(getString(R.string.next)).apply {
@@ -242,8 +258,10 @@ class MainActivity : Activity() {
             cardContent.addView(readySampleView, matchParams(top = 12))
         })
         addView(defaultVoiceCard(), matchParams(top = 16))
+        addView(compatibilityCard(), matchParams(top = 16))
         addView(backgroundReadingCard(), matchParams(top = 16))
         addView(speechCentralCard(), matchParams(top = 16))
+        addView(diagnosticsButton(), matchParams(top = 16))
         addView(outlinedButton(getString(R.string.credits)).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, CreditsActivity::class.java)) }
         }, matchParams(top = 24))
@@ -283,6 +301,109 @@ class MainActivity : Activity() {
                 getString(R.string.voice_locale, voice.displayName.removePrefix("Kokoro "), voice.locale.getDisplayName(resources.configuration.locales[0]))
             }
         }
+    }
+
+    private fun compatibilityCard(): MaterialCardView = card { content ->
+        content.addView(sectionTitle(getString(R.string.compat_title)))
+        content.addView(bodyText(getString(R.string.compat_body)), matchParams(top = 8))
+        val status = bodyText("")
+        val change = outlinedButton(getString(R.string.compat_change)).apply {
+            setOnClickListener { chooseCompatibility() }
+        }
+        content.addView(status, matchParams(top = 12))
+        content.addView(change, matchParams(top = 12))
+        compatibilityViews.add(status to change)
+        refreshCompatibility()
+    }
+
+    private fun refreshCompatibility() {
+        val status = when {
+            generatorSetting.force -> R.string.compat_forced
+            !generatorSetting.autoVerified -> R.string.compat_auto_pending
+            generatorSetting.automatic == GeneratorProfile.COMPATIBLE -> R.string.compat_auto_active
+            else -> R.string.compat_auto_standard
+        }
+        for ((label, change) in compatibilityViews) {
+            label.setText(status)
+            change.isEnabled = !savingMode
+        }
+    }
+
+    private fun chooseCompatibility() {
+        if (savingMode || testingDevice) return
+        val choices = arrayOf(getString(R.string.compat_auto), getString(R.string.compat_use))
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.compat_title)
+            .setSingleChoiceItems(choices, if (generatorSetting.force) 1 else 0) { dialog, index ->
+                dialog.dismiss()
+                val force = index == 1
+                if (force != generatorSetting.force) scope.launch {
+                    savingMode = true
+                    refreshCompatibility()
+                    try {
+                        settings.forceCompatibility(force)
+                        val saved = settings.snapshot()
+                        generatorSetting = saved.generator
+                        speechSample = saved.sample
+                        if (!force && !saved.generator.autoVerified) selfTestPassed = false
+                        if (!selfTestPassed && manager.state.value is KokoroModelManager.State.Ready) {
+                            renderState(KokoroModelManager.State.Ready)
+                        } else if (selfTestPassed) renderDeviceExperience(detectedRenderer)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        Toast.makeText(this@MainActivity, R.string.compat_save_error, Toast.LENGTH_LONG).show()
+                    } finally {
+                        savingMode = false
+                        refreshCompatibility()
+                    }
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun diagnosticsButton(): MaterialButton = outlinedButton(getString(R.string.copy_diagnostics)).apply {
+        setOnClickListener {
+            val report = buildString {
+                appendLine("SC Kokoro ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                appendLine("Device: ${Build.MODEL}; build: ${Build.FINGERPRINT}")
+                appendLine("Saved runtime: ${workerMode.id}; generator: ${generatorSetting.effective.id}; forced: ${generatorSetting.force}")
+                detectedRenderer?.let { appendLine("Renderer: $it") }
+                if (diagnosticText.isNotBlank()) append(diagnosticText)
+            }
+            getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                ClipData.newPlainText(getString(R.string.clipboard_label), report))
+            Toast.makeText(this@MainActivity, R.string.copied, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private suspend fun runGeneratorTrial(mode: KokoroWorkerMode, profile: GeneratorProfile): GeneratorTrial {
+        statusView.setText(when {
+            profile == GeneratorProfile.COMPATIBLE -> R.string.compat_testing
+            mode == KokoroWorkerMode.EXECUTABLE -> R.string.test_standard
+            else -> R.string.test_service
+        })
+        val capture = KokoroTestCapture.begin(mode, profile)
+        try {
+            var failure: Exception? = null
+            var sample: SpeechSample? = null
+            try {
+                sample = KokoroSelfTest.run(applicationContext, capture)
+            } catch (problem: Exception) {
+                if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
+                failure = problem
+            }
+            val safe = capture.entered && capture.finished.isCompleted &&
+                failure !is KokoroSelfTest.Interrupted && failure !is TimeoutCancellationException
+            val signature = capture.probe.signature()
+            val report = "Generator: ${profile.id}; real synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
+                "Own service entered: ${capture.entered}; retired: ${capture.finished.isCompleted}; numerical failure before PCM: ${capture.nonFiniteBeforePcm}\n" +
+                "Fixture: ${signature ?: "unavailable"}; audioMs=${sample?.audioMs}; generationMs=${sample?.elapsedMs}\n" +
+                capture.report()
+            return GeneratorTrial(profile, failure == null, safe, capture.nonFiniteBeforePcm,
+                signature, sample, capture.renderer, report)
+        } finally { KokoroTestCapture.end(capture) }
     }
 
     private fun backgroundReadingCard(): MaterialCardView = card { content ->
@@ -366,11 +487,11 @@ class MainActivity : Activity() {
         }
 
         // The A57 reference generated 2.95 s of audio in ~2.07 s once initialized.
-        val reference = if (Build.MODEL == "SM-A576B" &&
+        val reference = if (generatorSetting.effective == GeneratorProfile.STANDARD && Build.MODEL == "SM-A576B" &&
             renderer?.contains("Xclipse 550", ignoreCase = true) == true
         ) SpeechSample(2950, 2070) else null
         val measured = (speechSample ?: reference)?.readingEstimateRes()?.let { getString(it) }
-        val profile = if (measured == null) legacyProfile else null
+        val profile = if (measured == null && generatorSetting.effective == GeneratorProfile.STANDARD) legacyProfile else null
         readySampleView.text = measured
         readySampleView.visibility = if (measured == null) View.GONE else View.VISIBLE
         experienceCard.visibility = if (profile == null && measured == null) View.GONE else View.VISIBLE
@@ -429,6 +550,7 @@ class MainActivity : Activity() {
         }
         diagnosticsButton.visibility = View.GONE
         alternativeEngineCard.visibility = View.GONE
+        failedTestCompatibility.visibility = View.GONE
         when (state) {
             KokoroModelManager.State.NotInstalled, KokoroModelManager.State.Preparing -> {
                 meteredPromptShown = false
@@ -489,26 +611,15 @@ class MainActivity : Activity() {
                     progressBar.isIndeterminate = true
                     retryButton.visibility = View.GONE
                     try {
+                        val force = settings.snapshot().generator.force
                         val attempts = KokoroRuntimeSelection.test(true, workerMode) { mode ->
-                            statusView.text = if (mode == KokoroWorkerMode.EXECUTABLE)
-                                getString(R.string.test_standard) else getString(R.string.test_service)
-                            val capture = KokoroTestCapture.begin(mode)
-                            var failure: Exception? = null
-                            try {
-                                var sample: SpeechSample? = null
-                                try { sample = KokoroSelfTest.run(applicationContext, capture) }
-                                catch (problem: Exception) {
-                                    if (problem is CancellationException && problem !is TimeoutCancellationException) throw problem
-                                    failure = problem
-                                }
-                                val renderer = capture.renderer
-                                val safe = failure != null && failure !is KokoroSelfTest.Interrupted &&
-                                    capture.entered && capture.finished.isCompleted
-                                KokoroRuntimeSelection.Attempt(mode, failure == null, safe, renderer,
-                                    "Runtime: ${mode.id}\nReal synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
-                                        "Own TTS service entered: ${capture.entered}; request finished: ${capture.finished.isCompleted}\n" +
-                                        "Fallback eligible: $safe\n" + capture.report(), sample)
-                            } finally { KokoroTestCapture.end(capture) }
+                            val result = GeneratorSelection.forHost(force) { runGeneratorTrial(mode, it) }
+                            val chosen = result.selected
+                            val last = result.trials.last()
+                            KokoroRuntimeSelection.Attempt(mode, chosen != null, last.canContinue,
+                                chosen?.renderer ?: last.renderer,
+                                "Runtime: ${mode.id}; generator decision: ${result.reason}\n" +
+                                    result.trials.joinToString("\n") { it.report }, chosen?.sample, result)
                         }
                         val passed = attempts.lastOrNull { it.passed }
                         diagnosticText = listOf(
@@ -529,11 +640,15 @@ class MainActivity : Activity() {
                                 getString(R.string.retry_test)) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
                             diagnosticsButton.visibility = View.VISIBLE
                             alternativeEngineCard.visibility = View.VISIBLE
+                            failedTestCompatibility.visibility = View.VISIBLE
                             return
                         }
                         val generation = testGeneration(passed.mode)
-                        settings.saveDeviceTest(generation, passed.renderer, passed.mode, passed.sample)
-                        speechSample = passed.sample
+                        settings.saveDeviceTest(generation, passed.renderer, passed.mode, checkNotNull(passed.generator))
+                        val updated = settings.snapshot()
+                        generatorSetting = updated.generator
+                        speechSample = updated.sample
+                        refreshCompatibility()
                         workerMode = passed.mode
                         detectedRenderer = passed.renderer
                         selfTestPassed = true

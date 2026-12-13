@@ -27,7 +27,9 @@ import com.labsii.voices.runner.KokoroRate
 import com.labsii.voices.runner.KokoroPitch
 import com.labsii.voices.runner.KokoroSession
 import com.labsii.voices.settings.AppSettings
-import com.labsii.voices.runner.KokoroWorkerMode
+import com.labsii.voices.settings.SettingsSnapshot
+import com.labsii.voices.runner.GeneratorProfile
+import com.labsii.voices.runner.HeartFixture
 import com.labsii.voices.runner.KokoroTestCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,7 +45,7 @@ import java.util.concurrent.locks.ReentrantLock
 /** Android system TTS facade for the Adreno Kokoro-82M runtime. */
 class AdrenoTtsService : TextToSpeechService() {
     private lateinit var catalog: InstalledKokoroVoiceCatalog
-    @Volatile private var workerMode = KokoroWorkerMode.EXECUTABLE
+    @Volatile private var readingSettings = SettingsSnapshot()
     private lateinit var session: KokoroSession
     private lateinit var settings: AppSettings
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -72,10 +74,10 @@ class AdrenoTtsService : TextToSpeechService() {
         catalog = InstalledKokoroVoiceCatalog(applicationContext)
         settings = AppSettings(applicationContext)
         defaultVoiceId = runCatching {
-            runBlocking(Dispatchers.IO) { settings.snapshot().also { workerMode = it.workerMode }.defaultVoiceId }
+            runBlocking(Dispatchers.IO) { settings.snapshot().also { readingSettings = it }.defaultVoiceId }
         }.getOrDefault(AppSettings.DEFAULT_VOICE_ID)
         serviceScope.launch {
-            settings.snapshots.collect { defaultVoiceId = it.defaultVoiceId; workerMode = it.workerMode }
+            settings.snapshots.collect { defaultVoiceId = it.defaultVoiceId; readingSettings = it }
         }
         session = KokoroSession(applicationContext, diagnosticsEnabled = BuildConfig.DEBUG)
         powerManager = getSystemService(PowerManager::class.java)
@@ -187,7 +189,9 @@ class AdrenoTtsService : TextToSpeechService() {
             if (BuildConfig.DEBUG) Log.i(TAG, "KOKORO_PREP stage=begin_request elapsedRealtimeMs=$requestStageMs")
             val capture = KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))
             capture?.entered = true
-            val current = session.beginRequest(capture?.mode ?: workerMode, capture?.let { { line -> it.add(line) } })
+            val saved = readingSettings
+            val current = session.beginRequest(capture?.mode ?: saved.workerMode, capture?.let { { line -> it.add(line) } },
+                capture?.profile ?: saved.generator.effective, deviceTest = capture != null)
             state = current
             activeRequest = current
             val voiceStageMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
@@ -213,6 +217,8 @@ class AdrenoTtsService : TextToSpeechService() {
             logPowerState("request_begin", current.id)
             val chunks = SystemTtsText.chunks(request.charSequenceText ?: "", voice.locale)
             chunkCount = chunks.size
+            current.measureFixture = capture != null && chunks.size == 1 &&
+                HeartFixture.matches(voice.id, chunks.single(), request.speechRate, request.pitch)
             if (debug != null) {
                 textChars = chunks.sumOf { it.length }
                 Log.i(TAG, "KOKORO_PREP stage=text_prepared id=${current.id} " +
@@ -252,7 +258,6 @@ class AdrenoTtsService : TextToSpeechService() {
                 }
             }
             val testStartMs = capture?.let { SystemClock.elapsedRealtime() }
-            var recoveryAttempted = false
             for (chunk in chunks) {
                 chunkIndex++
                 if (current.cancelled.get()) return
@@ -262,7 +267,6 @@ class AdrenoTtsService : TextToSpeechService() {
                 // dedicated synthesis thread, never the reader/control threads.
                 val speakStartedNs = if (debug != null) System.nanoTime() else 0L
                 val speakStartedRealMs = if (debug != null) SystemClock.elapsedRealtime() else 0L
-                var chunkDelivered = false
                 var measuredAudioMs = 0.0
                 var measuredGenerationMs = 0L
                 var generationStartedMs = SystemClock.elapsedRealtime()
@@ -274,9 +278,6 @@ class AdrenoTtsService : TextToSpeechService() {
                         throw IllegalStateException("Unexpected Kokoro sample rate ${result.sampleRate}")
                     }
                     if (!current.cancelled.get()) {
-                        // Mark before entering a possibly blocking callback. Once
-                        // any audio can reach Android, replay could duplicate it.
-                        chunkDelivered = true
                         if (debug == null) {
                             streamPcm(result.samples, callback) { current.cancelled.get() }
                         } else {
@@ -296,23 +297,18 @@ class AdrenoTtsService : TextToSpeechService() {
                     }
                     generationStartedMs = SystemClock.elapsedRealtime()
                 }
-                val timeoutMs = synthesisWatchdog.timeoutMs(chunk.length, modelRate)
+                val estimate = synthesisWatchdog.timeoutMs(chunk.length, modelRate)
+                val timeoutMs = when {
+                    current.deviceTest -> maxOf(60_000L, estimate)
+                    current.profile == GeneratorProfile.COMPATIBLE -> maxOf(30_000L, estimate)
+                    else -> estimate
+                }
                 if (debug != null) Log.i(TAG, "KOKORO_WATCHDOG id=${current.id} " +
                     "chars=${chunk.length} rtf=${synthesisWatchdog.estimatedRtf} timeoutMs=$timeoutMs")
                 try {
-                    try {
-                        runBlocking { session.speak(current, chunk, speechRate, debug, timeoutMs, pitch, deliver) }
-                    } catch (stalled: KokoroSession.InferenceDeadlineException) {
-                        if (recoveryAttempted || chunkDelivered || current.cancelled.get()) throw stalled
-                        recoveryAttempted = true
-                        Log.w(TAG, "Kokoro inference deadline id=${current.id}, chunk=$chunkIndex/$chunkCount; " +
-                            "retiring worker and retrying once at low GPU priority")
-                        runBlocking {
-                            session.start(current, voice.voicePackPath, voice.phonemizerVoice,
-                                KokoroSession.GpuPriority.LOW)
-                        }
-                        if (current.cancelled.get()) return
-                        runBlocking { session.speak(current, chunk, speechRate, debug, timeoutMs, pitch, deliver) }
+                    runBlocking {
+                        session.speakWithRecovery(current, voice.voicePackPath, voice.phonemizerVoice, chunk,
+                            speechRate, debug, timeoutMs, pitch, deliver)
                     }
                 } finally {
                     if (debug != null) {
@@ -320,7 +316,7 @@ class AdrenoTtsService : TextToSpeechService() {
                         speakElapsedMs += SystemClock.elapsedRealtime() - speakStartedRealMs
                     }
                 }
-                if (!current.cancelled.get() && !recoveryAttempted) {
+                if (!current.cancelled.get() && !current.retried && !current.deviceTest) {
                     // Normalize the shortened PCM back to model duration for future predictions.
                     synthesisWatchdog.record(measuredGenerationMs, measuredAudioMs * postTempo, timeoutMs)
                 }
@@ -331,12 +327,16 @@ class AdrenoTtsService : TextToSpeechService() {
             }
 
             if (!current.cancelled.get()) {
-                if (capture != null && testStartMs != null && !recoveryAttempted) {
+                if (capture != null && testStartMs != null && !current.retried) {
                     capture.generationMs = SystemClock.elapsedRealtime() - testStartMs
                 }
                 if (debug != null) Log.i(TAG, "KOKORO_CALLBACK event=done_begin id=${current.id}")
-                callback.done()
+                val accepted = callback.done() == TextToSpeech.SUCCESS
                 callbackFinished = true
+                if (accepted && current.recovered && !current.cancelled.get()) {
+                    runCatching { runBlocking(Dispatchers.IO) { settings.rememberRecovery(current.mode) } }
+                        .onFailure { Log.w(TAG, "Could not remember generator recovery", it) }
+                }
                 if (debug != null) Log.i(TAG, "KOKORO_CALLBACK event=done_end id=${current.id}")
             }
         } catch (t: Throwable) {
@@ -346,6 +346,9 @@ class AdrenoTtsService : TextToSpeechService() {
             testSynthesisFailed = true
             state?.let { session.failRequest(it) }
             if (state?.cancelled?.get() != true) {
+                if (t is KokoroSession.NonFiniteGeneratorException && t.samples == 0 && state?.emittedPcm == false) {
+                    KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))?.nonFiniteBeforePcm = true
+                }
                 Log.e(TAG, "Kokoro system synthesis failed id=${state?.id}, " +
                     "chunk=$chunkIndex/$chunkCount", t)
                 callback.error()
@@ -375,7 +378,7 @@ class AdrenoTtsService : TextToSpeechService() {
             logPowerState("request_end", state?.id)
             state?.let { session.finishRequest(it) }
             KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))?.let { capture ->
-                val retired = !testSynthesisFailed || runBlocking { session.awaitTestRetirement() }
+                val retired = runBlocking { session.awaitTestRetirement() }
                 capture.add("KOKORO_TEST failure=$testSynthesisFailed retirementConfirmed=$retired")
                 if (retired) capture.finished.complete(Unit)
             }

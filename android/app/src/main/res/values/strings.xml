@@ -3,4 +3,15 @@
     <string translatable="false" name="app_name">SC Kokoro</string>
     <string translatable="false" name="system_tts_engine_name">SC Kokoro</string>
     <string translatable="false" name="product_name">SC Kokoro</string>
+    <string name="compat_title">Compatibility mode</string>
+    <string name="compat_body">If speech sounds distorted, try compatibility mode. It can be slower on some devices. Changes take effect on the next utterance.</string>
+    <string name="compat_change">Change mode</string>
+    <string name="compat_auto">Automatic (recommended)</string>
+    <string name="compat_use">Use compatibility mode</string>
+    <string name="compat_auto_standard">Automatic: standard mode</string>
+    <string name="compat_auto_active">Automatic: compatibility mode</string>
+    <string name="compat_forced">Compatibility mode is on</string>
+    <string name="compat_auto_pending">Automatic: not tested yet</string>
+    <string name="compat_testing">Testing compatibility mode…</string>
+    <string name="compat_save_error">Could not save the mode. Try again.</string>
 </resources>

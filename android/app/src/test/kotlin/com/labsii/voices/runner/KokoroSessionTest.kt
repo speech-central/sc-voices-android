@@ -405,6 +405,82 @@ class KokoroSessionTest {
         }
     }
 
+    @Test fun nonFiniteBeforeAudioStartsOneCleanCompatibilityWorkerAndDeliversOnce() = runBlocking {
+        val profiles = mutableListOf<String>()
+        val workers = mutableListOf<FakeProcess>()
+        fixture(factory = {
+            if (workers.isNotEmpty()) assertFalse(workers.last().isAlive)
+            val precise = profiles.last() == "precise"
+            FakeProcess { worker, line ->
+                val id = line.split(' ')[1]
+                if (precise) worker.success(id) else worker.event("KOKORO_UTT_END $id NONFINITE")
+            }.also { workers.add(it) }
+        }, onBuilder = { builder ->
+            profiles.add(builder.environment().getValue("NNOPT_GENERATOR_PROFILE"))
+            assertEquals("off", builder.environment()["NNOPT_GENERATOR_PROBE"])
+        }) { session ->
+            val request = session.beginRequest()
+            session.start(request, "heart", "en-us")
+            var deliveries = 0
+            session.speakWithRecovery(request, "heart", "en-us", "Hello.", 1f, null, 1000, 1f) { deliveries++ }
+            assertEquals(listOf("standard", "precise"), profiles)
+            assertEquals(1, deliveries)
+            assertTrue(request.recovered)
+            session.finishRequest(request)
+        }
+    }
+
+    @Test fun partialAudioGenericErrorsSetupAndPreciseWorkerDoNotRetry() = runBlocking {
+        for (condition in listOf("partial", "priorChunk", "generic", "setup", "precise", "secondAttempt")) {
+            var launches = 0
+            var commands = 0
+            fixture(factory = {
+                launches++
+                FakeProcess { w, line ->
+                    val id = line.split(' ')[1]
+                    commands++
+                    if (condition == "priorChunk" && commands == 1) w.success(id)
+                    else {
+                        if (condition == "partial") {
+                            w.event("KOKORO_PCM_BEGIN $id 1 24000")
+                            w.audio.put(byteArrayOf(100,0))
+                        }
+                        w.event("KOKORO_UTT_END $id " + if (condition == "generic") "ERROR" else "NONFINITE")
+                    }
+                }
+            }) { session ->
+                val request = session.beginRequest(profile = if (condition == "precise") GeneratorProfile.COMPATIBLE
+                    else GeneratorProfile.STANDARD, deviceTest = condition == "setup")
+                session.start(request, "heart", "en-us")
+                var audio = 0
+                suspend fun read() = session.speakWithRecovery(request, "heart", "en-us", "Test.", 1f,
+                    null, 1000, 1f) { audio++ }
+                if (condition == "priorChunk") read()
+                try { read(); fail("Expected failure: $condition") } catch (_: IOException) {}
+                assertEquals(condition, if (condition == "secondAttempt") 2 else 1, launches)
+                assertEquals(condition, if (condition in setOf("partial", "priorChunk")) 1 else 0, audio)
+                assertFalse(request.recovered)
+                session.finishRequest(request)
+            }
+        }
+    }
+
+    @Test fun fixtureMeasurementsNeverCarryOverToOrdinaryReading() = runBlocking {
+        val probes = mutableListOf<String>()
+        fixture(factory = { FakeProcess { p, msg -> p.success(msg.split(' ')[1]) } },
+            onBuilder = { probes.add(it.environment().getValue("NNOPT_GENERATOR_PROBE")) }) { session ->
+            val test = session.beginRequest(deviceTest = true)
+            test.measureFixture = true
+            session.start(test, "heart", "en-us")
+            session.finishRequest(test)
+            assertTrue(session.awaitTestRetirement())
+            val normal = session.beginRequest()
+            session.start(normal, "heart", "en-us")
+            assertEquals(listOf("heart1", "off"), probes)
+            session.finishRequest(normal)
+        }
+    }
+
     @Test fun partialAudioFollowedByNativeErrorIsNotSuccess() = runBlocking {
         fixture({ FakeProcess { p, line ->
             val id = line.split(' ')[1]

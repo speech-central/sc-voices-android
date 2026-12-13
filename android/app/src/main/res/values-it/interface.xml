@@ -90,4 +90,15 @@
   <string name="file_pronunciation">Dati di pronuncia: %1$s</string>
   <string name="test_both_failed">Entrambe le modalità di esecuzione di Kokoro hanno dato errore.</string>
   <string name="test_not_confirmed">Il test non ha potuto confermare che Kokoro funzioni su questo dispositivo.</string>
+    <string name="compat_title">Modalità di compatibilità</string>
+    <string name="compat_body">Se la voce risulta distorta, prova la modalità di compatibilità. Su alcuni dispositivi può essere più lenta. La modifica si applica dalla frase successiva.</string>
+    <string name="compat_change">Cambia modalità</string>
+    <string name="compat_auto">Automatica (consigliata)</string>
+    <string name="compat_use">Usa la modalità di compatibilità</string>
+    <string name="compat_auto_standard">Automatica: modalità standard</string>
+    <string name="compat_auto_active">Automatica: modalità di compatibilità</string>
+    <string name="compat_forced">La modalità di compatibilità è attiva</string>
+    <string name="compat_auto_pending">Automatica: test non ancora eseguito</string>
+    <string name="compat_testing">Verifica della modalità di compatibilità…</string>
+    <string name="compat_save_error">Impossibile salvare la modalità. Riprova.</string>
 </resources>

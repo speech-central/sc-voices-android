@@ -55,7 +55,7 @@ internal object KokoroProtocol {
         val parts = line.split(' ')
         if (parts.size != 3 || parts[0] != "KOKORO_UTT_END") throw IOException("Invalid terminal frame")
         val id = parts[1].toLongOrNull() ?: throw IOException("Invalid terminal request ID")
-        if (id <= 0 || parts[2] !in setOf("OK", "CANCELLED", "ERROR")) throw IOException("Invalid terminal status")
+        if (id <= 0 || parts[2] !in setOf("OK", "CANCELLED", "ERROR", "NONFINITE")) throw IOException("Invalid terminal status")
         return End(id, parts[2])
     }
 }

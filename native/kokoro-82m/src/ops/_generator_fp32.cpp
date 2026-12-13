@@ -23,12 +23,44 @@
 #include <CL/cl.h>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+// Profiles are immutable within a worker. "precise" is the C mode measured
+// in 0.6.41-beta2. All unrecognized or absent values use the original path.
+static bool precise_generator() {
+    static const bool precise = [] {
+        const char *value = std::getenv("NNOPT_GENERATOR_PROFILE");
+        return value && std::strcmp(value, "precise") == 0;
+    }();
+    return precise;
+}
+
+// Only enabled in a private setup-test worker; never read back a user's text.
+static void sample_heart_probe(cl_command_queue q, const char *stage, cl_mem mem, size_t count) {
+    static const bool enabled = [] {
+        const char *v = std::getenv("NNOPT_GENERATOR_PROBE");
+        return v && std::strcmp(v, "heart1") == 0;
+    }();
+    if (!enabled || count < 1024) return;
+    float values[1024];
+    const cl_int err = clEnqueueReadBuffer(q, mem, CL_TRUE, 0, sizeof(values), values, 0, nullptr, nullptr);
+    if (err != CL_SUCCESS) return; // Missing evidence is inconclusive, not a failed device.
+    double sum = 0, peak = 0;
+    int invalid = 0;
+    for (double value : values) {
+        if (!std::isfinite(value)) { ++invalid; continue; }
+        sum += value * value;
+        peak = std::max(peak, std::abs(value));
+    }
+    nnopt_tts_stage("probe=heart1 profile=%s point=%s n=1024 rms=%.8g peak=%.8g invalid=%d",
+                    precise_generator() ? "precise" : "standard", stage, std::sqrt(sum / 1024), peak, invalid);
+}
 
 static cl_program g_gf_prog = nullptr;
 static cl_kernel  g_kf_f16_to_f32 = nullptr;
@@ -79,6 +111,15 @@ static cl_kernel  g_kf_sin_act = nullptr;
 
 static const char* k_gf_src = R"CLC(
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
+#ifdef GF_STRICT
+#define GF_MAD(a,b,c) ((a)*(b)+(c))
+#define GF_SIN sin
+#define GF_COS cos
+#else
+#define GF_MAD mad
+#define GF_SIN native_sin
+#define GF_COS native_cos
+#endif
 
 // Convert fp16 storage -> fp32 buffer
 __kernel void cvt_f16_to_f32(__global const half* in, __global float* out, int N) {
@@ -173,7 +214,7 @@ __kernel void instnorm_adain_snake_f32(__global const float* x,
     for (int t = lt; t < T; t += 64) {
         float v = (x[base + t] - mean) * inv;
         v = (1.0f + g) * v + b;
-        float sn = native_sin(a * v);
+        float sn = GF_SIN(a * v);
         y[base + t] = v + ra * sn * sn;
     }
 }
@@ -212,7 +253,7 @@ __kernel void instnorm_adain_snake_f16out(__global const float* x,
     for (int t = lt; t < T; t += 64) {
         float v = (x[base + t] - mean) * inv;
         v = (1.0f + g) * v + b;
-        float sn = native_sin(a * v);
+        float sn = GF_SIN(a * v);
         vstore_half(v + ra * sn * sn, base + t, y);
     }
 }
@@ -245,14 +286,14 @@ __kernel void conv1d_h16in_t8x4(__global const half* in,
             for (int ic = 0; ic < C_in; ++ic) {
                 float4 v = vload_half4(0, in + mul24(ic, L_in) + il);
                 int wi = mad24(ic, K, k);
-                a0 = mad(wp[wi], v, a0);
-                a1 = mad(wp[wi + o1], v, a1);
-                a2 = mad(wp[wi + o2], v, a2);
-                a3 = mad(wp[wi + o3], v, a3);
-                a4 = mad(wp[wi + o4], v, a4);
-                a5 = mad(wp[wi + o5], v, a5);
-                a6 = mad(wp[wi + o6], v, a6);
-                a7 = mad(wp[wi + o7], v, a7);
+                a0 = GF_MAD(wp[wi], v, a0);
+                a1 = GF_MAD(wp[wi + o1], v, a1);
+                a2 = GF_MAD(wp[wi + o2], v, a2);
+                a3 = GF_MAD(wp[wi + o3], v, a3);
+                a4 = GF_MAD(wp[wi + o4], v, a4);
+                a5 = GF_MAD(wp[wi + o5], v, a5);
+                a6 = GF_MAD(wp[wi + o6], v, a6);
+                a7 = GF_MAD(wp[wi + o7], v, a7);
             }
         } else if (il + 3 >= 0 && il < L_in) {
             for (int ic = 0; ic < C_in; ++ic) {
@@ -263,14 +304,14 @@ __kernel void conv1d_h16in_t8x4(__global const half* in,
                 v.z = (il + 2 >= 0 && il + 2 < L_in) ? (float)vload_half(rb + il + 2, in) : 0.0f;
                 v.w = (il + 3 >= 0 && il + 3 < L_in) ? (float)vload_half(rb + il + 3, in) : 0.0f;
                 int wi = mad24(ic, K, k);
-                a0 = mad(wp[wi], v, a0);
-                a1 = mad(wp[wi + o1], v, a1);
-                a2 = mad(wp[wi + o2], v, a2);
-                a3 = mad(wp[wi + o3], v, a3);
-                a4 = mad(wp[wi + o4], v, a4);
-                a5 = mad(wp[wi + o5], v, a5);
-                a6 = mad(wp[wi + o6], v, a6);
-                a7 = mad(wp[wi + o7], v, a7);
+                a0 = GF_MAD(wp[wi], v, a0);
+                a1 = GF_MAD(wp[wi + o1], v, a1);
+                a2 = GF_MAD(wp[wi + o2], v, a2);
+                a3 = GF_MAD(wp[wi + o3], v, a3);
+                a4 = GF_MAD(wp[wi + o4], v, a4);
+                a5 = GF_MAD(wp[wi + o5], v, a5);
+                a6 = GF_MAD(wp[wi + o6], v, a6);
+                a7 = GF_MAD(wp[wi + o7], v, a7);
             }
         }
     }
@@ -451,14 +492,14 @@ __kernel void instnorm_adain_snake_h2h(__global const half* x,
     for (int t = lt * 4; t < T4; t += 256) {
         float4 v = (convert_float4(vload4(0, x + base + t)) - mean) * inv;
         v = g4 * v + b;
-        float4 sn = native_sin(a * v);
+        float4 sn = GF_SIN(a * v);
         vstore4(convert_half4(v + ra * sn * sn), 0, y + base + t);
     }
     if (lt == 0) {
         for (int t = T4; t < T; ++t) {
             float v = ((float)vload_half(base + t, x) - mean) * inv;
             v = (1.0f + g) * v + b;
-            float sn = native_sin(a * v);
+            float sn = GF_SIN(a * v);
             vstore_half(v + ra * sn * sn, base + t, y);
         }
     }
@@ -548,19 +589,19 @@ __kernel void istft_f32(__global const half* mag,     // [n_freq, L_frames]
     if (f_hi > L_frames - 1) f_hi = L_frames - 1;
     for (int f = f_lo; f <= f_hi; ++f) {
         int t = i - mul24(f, hop);            // 0..n_fft-1
-        float w = 0.5f - 0.5f * native_cos(2.0f * 3.14159265358979f * (float)t * inv_nfft);
+        float w = 0.5f - 0.5f * GF_COS(2.0f * 3.14159265358979f * (float)t * inv_nfft);
         float ph0 = (float)vload_half(f, phase);                       // bin 0 (row stride L_frames)
-        float sample = (float)vload_half(f, mag) * native_cos(ph0);
+        float sample = (float)vload_half(f, mag) * GF_COS(ph0);
         for (int k = 1; k < n_freq - 1; ++k) {
             int idx = mad24(k, L_frames, f);
             float ang = 2.0f * 3.14159265358979f * (float)k * (float)t * inv_nfft
                         + (float)vload_half(idx, phase);
-            sample += 2.0f * (float)vload_half(idx, mag) * native_cos(ang);
+            sample += 2.0f * (float)vload_half(idx, mag) * GF_COS(ang);
         }
         // Nyquist bin (n_fft even)
         int idn = mad24(n_freq - 1, L_frames, f);
         float angn = 3.14159265358979f * (float)t + (float)vload_half(idn, phase);
-        sample += (float)vload_half(idn, mag) * native_cos(angn);
+        sample += (float)vload_half(idn, mag) * GF_COS(angn);
         sample *= inv_nfft;
         acc += sample * w;
         norm += w * w;
@@ -803,10 +844,10 @@ __kernel void conv1d_f32_t4x4(__global const float* in,
             for (int ic = 0; ic < C_in; ++ic) {
                 float4 v = vload4(0, in + mul24(ic, L_in) + il);
                 int wi = mad24(ic, K, k);
-                acc0 = mad(w0[wi], v, acc0);
-                acc1 = mad(w1[wi], v, acc1);
-                acc2 = mad(w2[wi], v, acc2);
-                acc3 = mad(w3[wi], v, acc3);
+                acc0 = GF_MAD(w0[wi], v, acc0);
+                acc1 = GF_MAD(w1[wi], v, acc1);
+                acc2 = GF_MAD(w2[wi], v, acc2);
+                acc3 = GF_MAD(w3[wi], v, acc3);
             }
         } else if (il + 3 >= 0 && il < L_in) {
             // boundary tap: guarded per-element loads (zero outside)
@@ -818,10 +859,10 @@ __kernel void conv1d_f32_t4x4(__global const float* in,
                 v.z = (il + 2 >= 0 && il + 2 < L_in) ? row[il + 2] : 0.0f;
                 v.w = (il + 3 >= 0 && il + 3 < L_in) ? row[il + 3] : 0.0f;
                 int wi = mad24(ic, K, k);
-                acc0 = mad(w0[wi], v, acc0);
-                acc1 = mad(w1[wi], v, acc1);
-                acc2 = mad(w2[wi], v, acc2);
-                acc3 = mad(w3[wi], v, acc3);
+                acc0 = GF_MAD(w0[wi], v, acc0);
+                acc1 = GF_MAD(w1[wi], v, acc1);
+                acc2 = GF_MAD(w2[wi], v, acc2);
+                acc3 = GF_MAD(w3[wi], v, acc3);
             }
         }
         // else: tap fully outside input — contributes zero
@@ -874,14 +915,14 @@ __kernel void conv1d_f32_t8x4(__global const float* in,
             for (int ic = 0; ic < C_in; ++ic) {
                 float4 v = vload4(0, in + mul24(ic, L_in) + il);
                 int wi = mad24(ic, K, k);
-                a0 = mad(wp[wi], v, a0);
-                a1 = mad(wp[wi + o1], v, a1);
-                a2 = mad(wp[wi + o2], v, a2);
-                a3 = mad(wp[wi + o3], v, a3);
-                a4 = mad(wp[wi + o4], v, a4);
-                a5 = mad(wp[wi + o5], v, a5);
-                a6 = mad(wp[wi + o6], v, a6);
-                a7 = mad(wp[wi + o7], v, a7);
+                a0 = GF_MAD(wp[wi], v, a0);
+                a1 = GF_MAD(wp[wi + o1], v, a1);
+                a2 = GF_MAD(wp[wi + o2], v, a2);
+                a3 = GF_MAD(wp[wi + o3], v, a3);
+                a4 = GF_MAD(wp[wi + o4], v, a4);
+                a5 = GF_MAD(wp[wi + o5], v, a5);
+                a6 = GF_MAD(wp[wi + o6], v, a6);
+                a7 = GF_MAD(wp[wi + o7], v, a7);
             }
         } else if (il + 3 >= 0 && il < L_in) {
             for (int ic = 0; ic < C_in; ++ic) {
@@ -892,14 +933,14 @@ __kernel void conv1d_f32_t8x4(__global const float* in,
                 v.z = (il + 2 >= 0 && il + 2 < L_in) ? row[il + 2] : 0.0f;
                 v.w = (il + 3 >= 0 && il + 3 < L_in) ? row[il + 3] : 0.0f;
                 int wi = mad24(ic, K, k);
-                a0 = mad(wp[wi], v, a0);
-                a1 = mad(wp[wi + o1], v, a1);
-                a2 = mad(wp[wi + o2], v, a2);
-                a3 = mad(wp[wi + o3], v, a3);
-                a4 = mad(wp[wi + o4], v, a4);
-                a5 = mad(wp[wi + o5], v, a5);
-                a6 = mad(wp[wi + o6], v, a6);
-                a7 = mad(wp[wi + o7], v, a7);
+                a0 = GF_MAD(wp[wi], v, a0);
+                a1 = GF_MAD(wp[wi + o1], v, a1);
+                a2 = GF_MAD(wp[wi + o2], v, a2);
+                a3 = GF_MAD(wp[wi + o3], v, a3);
+                a4 = GF_MAD(wp[wi + o4], v, a4);
+                a5 = GF_MAD(wp[wi + o5], v, a5);
+                a6 = GF_MAD(wp[wi + o6], v, a6);
+                a7 = GF_MAD(wp[wi + o7], v, a7);
             }
         }
     }
@@ -974,21 +1015,21 @@ __kernel void conv1d_f32_t8x4v(__global const float* in,
             int wi = wrow + kb;
             float4 w;
             w = vload4(0, Wp + wi);
-            a0 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a0))));
+            a0 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a0))));
             w = vload4(0, Wp + wi + ws);
-            a1 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a1))));
+            a1 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a1))));
             w = vload4(0, Wp + wi + 2 * ws);
-            a2 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a2))));
+            a2 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a2))));
             w = vload4(0, Wp + wi + 3 * ws);
-            a3 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a3))));
+            a3 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a3))));
             w = vload4(0, Wp + wi + 4 * ws);
-            a4 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a4))));
+            a4 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a4))));
             w = vload4(0, Wp + wi + 5 * ws);
-            a5 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a5))));
+            a5 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a5))));
             w = vload4(0, Wp + wi + 6 * ws);
-            a6 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a6))));
+            a6 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a6))));
             w = vload4(0, Wp + wi + 7 * ws);
-            a7 = mad(w.x, v0, mad(w.y, v1, mad(w.z, v2, mad(w.w, v3, a7))));
+            a7 = GF_MAD(w.x, v0, GF_MAD(w.y, v1, GF_MAD(w.z, v2, GF_MAD(w.w, v3, a7))));
         }
     }
     if (has_bias) {
@@ -1447,10 +1488,10 @@ __kernel void convtr1d_f32_c4x4_tex(__global const float* in,
             for (int ic = 0; ic < C_in; ++ic) {
                 float4 v = vload4(0, in + mul24(ic, L_in) + il);
                 float4 w = convert_float4(read_imageh(Wimg, smp, (int2)(tx, ic)));
-                acc0 = mad(w.x, v, acc0);
-                acc1 = mad(w.y, v, acc1);
-                acc2 = mad(w.z, v, acc2);
-                acc3 = mad(w.w, v, acc3);
+                acc0 = GF_MAD(w.x, v, acc0);
+                acc1 = GF_MAD(w.y, v, acc1);
+                acc2 = GF_MAD(w.z, v, acc2);
+                acc3 = GF_MAD(w.w, v, acc3);
             }
         } else if (il + 3 >= 0 && il < L_in) {
             for (int ic = 0; ic < C_in; ++ic) {
@@ -1461,10 +1502,10 @@ __kernel void convtr1d_f32_c4x4_tex(__global const float* in,
                 v.z = (il + 2 >= 0 && il + 2 < L_in) ? in[rb + il + 2] : 0.0f;
                 v.w = (il + 3 >= 0 && il + 3 < L_in) ? in[rb + il + 3] : 0.0f;
                 float4 w = convert_float4(read_imageh(Wimg, smp, (int2)(tx, ic)));
-                acc0 = mad(w.x, v, acc0);
-                acc1 = mad(w.y, v, acc1);
-                acc2 = mad(w.z, v, acc2);
-                acc3 = mad(w.w, v, acc3);
+                acc0 = GF_MAD(w.x, v, acc0);
+                acc1 = GF_MAD(w.y, v, acc1);
+                acc2 = GF_MAD(w.z, v, acc2);
+                acc3 = GF_MAD(w.w, v, acc3);
             }
         }
     }
@@ -1738,7 +1779,7 @@ static bool ensure_built_gf(OpenCLContext& cl_ctx) {
     // the model produced no output. Gate the flag on a compile-probe: full-wave
     // where the driver supports it (620 keeps its −31% win), compiler-default
     // wave otherwise (still correct, just not wave-pinned).
-    const bool have_reqd = device_has_reqd_subgroup(cl_ctx);
+    const bool have_reqd = !precise_generator() && device_has_reqd_subgroup(cl_ctx);
     std::string gf_opts = "-cl-fast-relaxed-math";
     if (have_reqd) gf_opts += " -DHT_WAVE_FULL=1";
     if (const char* w = std::getenv("NNOPT_HT_WAVE")) {
@@ -1750,6 +1791,7 @@ static bool ensure_built_gf(OpenCLContext& cl_ctx) {
                                    ? "-cl-fast-relaxed-math -DHT_WAVE_FULL=1"
                                    : "-cl-fast-relaxed-math";
     }
+    if (precise_generator()) gf_opts = "-DGF_STRICT=1";
     g_gf_prog = nnopt_build_program_cached(cl_ctx.context(), dev, k_gf_src,
                                             gf_opts.c_str(), "generator_fp32", &err);
     if (!g_gf_prog) return false;
@@ -2324,7 +2366,7 @@ static int conv1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
         const char* e = std::getenv("NNOPT_T8");
         use_t8 = (e && e[0] == '0') ? 0 : 1;
     }
-    if (use_t4x4 && use_t8 && stride == 1 && groups == 1 && C_out >= 8 && g_kf_conv1d_t8x4) {
+    if (!(precise_generator() && C_out == 22) && use_t4x4 && use_t8 && stride == 1 && groups == 1 && C_out >= 8 && g_kf_conv1d_t8x4) {
         // Bias is fused into the conv epilogue: convert it to a cached fp32
         // buffer once per weight (saves a full [C,T] bias_add pass per conv).
         cl_mem bias_f32 = nullptr;
@@ -2391,7 +2433,7 @@ static int conv1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
         size_t tiles_l_padded = ((tiles_l + local_t - 1) / local_t) * local_t;
         size_t gws[2] = {(size_t)((C_out + 7) / 8), tiles_l_padded};
         size_t lws[2] = {1, (size_t)local_t};
-        nnopt_enqueue_profiled(queue, g_kf_conv1d_t8x4, 2, nullptr, gws, lws, 0, nullptr, nullptr);
+        if (nnopt_enqueue_profiled(queue, g_kf_conv1d_t8x4, 2, nullptr, gws, lws, 0, nullptr, nullptr) != CL_SUCCESS) return -1;
         return 0;  // bias fused — skip the trailing bias_add block
     } else if (use_t4x4 && stride == 1 && groups == 1 && (C_out % 4) == 0) {
         // Register-tiled fast path (all generator resblock convs land here).
@@ -2428,7 +2470,7 @@ static int conv1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
     size_t L_padded = ((L_out + local_t - 1) / local_t) * local_t;
     size_t gws[2] = {(size_t)C_out, L_padded};
     size_t lws[2] = {1, (size_t)local_t};
-    nnopt_enqueue_profiled(queue, g_kf_conv1d, 2, nullptr, gws, lws, 0, nullptr, nullptr);
+    if (nnopt_enqueue_profiled(queue, g_kf_conv1d, 2, nullptr, gws, lws, 0, nullptr, nullptr) != CL_SUCCESS) return -1;
     }
     if (bias_fp16) {
         // Convert bias to fp32 once
@@ -2768,7 +2810,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         const char* e = std::getenv("NNOPT_DOT8");
         use_dot8 = (e && e[0] == '0') ? 0 : 1;
     }
-    if (use_dot8 && (C_in % 16) == 0 && ensure_built_i8(cl_ctx)) {
+    if (!precise_generator() && use_dot8 && (C_in % 16) == 0 && ensure_built_i8(cl_ctx)) {
         int Kp = 0, Co2, Ci2, K2;
         cl_mem Wimg = get_wn_conv_weight_image(cl_ctx, weights, queue, prefix, &Co2, &Ci2, &K2, &Kp);
         I8WCache wc;
@@ -2852,7 +2894,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         const char* e = std::getenv("NNOPT_TEXW");
         use_texw = (e && e[0] == '0') ? 0 : 1;
     }
-    if (use_texw) {
+    if (!precise_generator() && use_texw) {
         int Kp = 0, Co2, Ci2, K2;
         cl_mem Wimg = get_wn_conv_weight_image(cl_ctx, weights, queue, prefix, &Co2, &Ci2, &K2, &Kp);
         if (Wimg) {
@@ -2958,7 +3000,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         const char* e = std::getenv("NNOPT_CONV_LDS");
         use_lds = (e && e[0] == '1') ? 1 : 0;  // default OFF: 9.6s vs 6.27s — Adreno 620 LDS path loses again
     }
-    if (use_lds && (C_out % 4) == 0 && 4 * C_in * K <= 8192) {
+    if (!precise_generator() && use_lds && (C_out % 4) == 0 && 4 * C_in * K <= 8192) {
         clSetKernelArg(g_kf_conv1d_hh_lds, 0, sizeof(cl_mem), &in_f16);
         clSetKernelArg(g_kf_conv1d_hh_lds, 1, sizeof(cl_mem), &Wh);
         clSetKernelArg(g_kf_conv1d_hh_lds, 2, sizeof(cl_mem), &out_f16);
@@ -2995,7 +3037,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
     size_t tiles_l_padded = ((tiles_l + local_t - 1) / local_t) * local_t;
     size_t gws[2] = {(size_t)((C_out + 7) / 8), tiles_l_padded};
     size_t lws[2] = {1, (size_t)local_t};
-    nnopt_enqueue_profiled(queue, g_kf_conv1d_hh, 2, nullptr, gws, lws, 0, nullptr, nullptr);
+    if (nnopt_enqueue_profiled(queue, g_kf_conv1d_hh, 2, nullptr, gws, lws, 0, nullptr, nullptr) != CL_SUCCESS) return -1;
     return 0;
 }
 
@@ -3135,7 +3177,7 @@ extern "C" int gen_apply_adainresblock1_fp32(OpenCLContext& cl_ctx, Weights& wei
     static int use_h16 = -1;
     if (use_h16 == -1) {
         const char* e = std::getenv("NNOPT_H16CONV");
-        use_h16 = (e && e[0] == '0') ? 0 : 1;
+        use_h16 = (precise_generator() || (e && e[0] == '0')) ? 0 : 1;
     }
     cl_mem tmp1_h = use_h16 ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
     cl_mem tmp2_h = use_h16 ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
@@ -3293,7 +3335,7 @@ static int convtr1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_
         use_trtex = (e && e[0] == '0') ? 0 : 1;
     }
     const int ntaps = (K + stride - 1) / stride;
-    if (use_trtex && (C_out % 4) == 0) {
+    if (!precise_generator() && use_trtex && (C_out % 4) == 0) {
         static std::unordered_map<std::string, cl_mem> s_trimg_cache;
         cl_mem trimg = nullptr;
         auto it = s_trimg_cache.find(prefix);
@@ -3387,7 +3429,7 @@ static int convtr1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_
     clSetKernelArg(kk, 9, sizeof(int), &padding);
     clSetKernelArg(kk, 10, sizeof(int), &dilation);
     clSetKernelArg(kk, 11, sizeof(int), &groups);
-    const int LOCAL_T = 384;
+    const int LOCAL_T = precise_generator() ? 64 : 384;
     size_t gws[2];
     size_t lws[2] = {1, (size_t)LOCAL_T};
     if (use_c4) {
@@ -3401,6 +3443,7 @@ static int convtr1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_
     cl_int kerr = use_c4
         ? nnopt_enqueue_profiled(queue, kk, 2, nullptr, gws, lws, 0, nullptr, nullptr)
         : nnopt_enqueue_profiled(queue, kk, 2, nullptr, gws, nullptr, 0, nullptr, nullptr);
+    gen_release(W);
     if (kerr != CL_SUCCESS) {
         NNOPT_ERROR_FMT("convtr1d_wn %s: dispatch failed (err=%d) use_c4=%d LOCAL_T=%d C_out=%d L_out=%d",
                         prefix.c_str(), (int)kerr, (int)use_c4, LOCAL_T, C_out, L_out);
@@ -3447,7 +3490,7 @@ static int plain_conv1d_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command
         const char* e = std::getenv("NNOPT_NCTEX");
         use_nctex = (e && e[0] == '0') ? 0 : 1;
     }
-    if (use_nctex && (C_out % 4) == 0) {
+    if (!precise_generator() && use_nctex && (C_out % 4) == 0) {
         static std::unordered_map<std::string, cl_mem> s_nc_img_cache;
         int Kp4 = (K + 3) / 4;
         cl_mem img = nullptr;
@@ -3689,7 +3732,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     static int s_gpu_istft = -1;
     if (s_gpu_istft == -1) {
         const char* hi = std::getenv("NNOPT_HOST_ISTFT");
-        s_gpu_istft = (hi && hi[0] == '1') ? 0 : 1;
+        s_gpu_istft = (precise_generator() || (hi && hi[0] == '1')) ? 0 : 1;
     }
 
     // Grow-only boundary buffers: every size here is linear in T (audio = 300·T,
@@ -3776,6 +3819,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         if (convtr1d_wn_fp32(cl_ctx, weights, q, "decoder.module.generator.ups.0",
                               x_fp32, u0_out, gT, 10, 5, &L_u0, &C_u0) != 0) return -1;
         gC = 256; gT = L_u0;
+        sample_heart_probe(q, "ups0", u0_out, (size_t)gC * gT);
         TICK("ups[0] done");
 
         // noise_convs[0]: Conv1d(22, 256, k=12, stride=6, padding=3)
@@ -3811,6 +3855,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         gen_avg_three_fp32(cl_ctx, q, r0[0], r0[1], r0[2], xs0, gC * gT);
         for (int j = 0; j < 3; ++j) gen_release(r0[j]);
         gen_release(u0_out);
+        sample_heart_probe(q, "blocks012", xs0, (size_t)gC * gT);
         TICK("resblocks_012 done");
 
         // Level 1: leaky → ups[1] → refl_pad → noise add → resblocks 3..5 avg
@@ -4013,7 +4058,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     int T_trim = T_audio - 2 * trim;
     if (T_trim <= 0 || T_trim > 1440000) return -1;
     for (double sample : audio) if (!std::isfinite(sample)) {
-        NNOPT_ERROR("Non-finite generator output"); return -1;
+        NNOPT_ERROR("Non-finite generator output"); return NNOPT_NONFINITE_GENERATOR;
     }
     double dc = 0.0;
     for (int i = 0; i < T_trim; ++i) dc += audio[trim + i];

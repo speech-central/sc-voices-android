@@ -4,7 +4,9 @@ package com.labsii.voices.runner
 import java.util.UUID
 
 /** Explicit in-app test only; bounded evidence without recording user text or PCM. */
-internal class KokoroTestCapture(val mode: KokoroWorkerMode) {
+internal class KokoroTestCapture(val mode: KokoroWorkerMode, val profile: GeneratorProfile = GeneratorProfile.STANDARD) {
+    val probe = HeartProbe(profile)
+    @Volatile var nonFiniteBeforePcm = false
     val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
     val token: String = UUID.randomUUID().toString()
     private val lines = ArrayDeque<String>()
@@ -13,6 +15,7 @@ internal class KokoroTestCapture(val mode: KokoroWorkerMode) {
     @Volatile var generationMs: Long? = null
     @Volatile var entered = false
     @Synchronized fun add(line: String) {
+        probe.accept(line)
         if (line.startsWith("KOKORO_DEVICE ")) renderer = line.removePrefix("KOKORO_DEVICE ").take(500)
         if (lines.size == 100) lines.removeFirst()
         lines.addLast(line.take(2000))
@@ -21,9 +24,9 @@ internal class KokoroTestCapture(val mode: KokoroWorkerMode) {
     companion object {
         const val PARAM = "com.labsii.voices.test_token"
         @Volatile private var current: KokoroTestCapture? = null
-        @Synchronized fun begin(mode: KokoroWorkerMode): KokoroTestCapture {
+        @Synchronized fun begin(mode: KokoroWorkerMode, profile: GeneratorProfile = GeneratorProfile.STANDARD): KokoroTestCapture {
             check(current == null) { "A device test is already running" }
-            return KokoroTestCapture(mode).also { current = it }
+            return KokoroTestCapture(mode, profile).also { current = it }
         }
         fun find(token: String?): KokoroTestCapture? = current?.takeIf { token != null && it.token == token }
         @Synchronized fun end(capture: KokoroTestCapture) { if (current === capture) current = null }

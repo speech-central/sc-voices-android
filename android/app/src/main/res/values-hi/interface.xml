@@ -90,4 +90,15 @@
   <string name="file_pronunciation">उच्चारण डेटा: %1$s</string>
   <string name="test_both_failed">Kokoro चलाने के दोनों तरीके विफल रहे।</string>
   <string name="test_not_confirmed">जाँच से यह पुष्टि नहीं हो सकी कि Kokoro इस डिवाइस पर काम करता है।</string>
+    <string name="compat_title">संगतता मोड</string>
+    <string name="compat_body">अगर आवाज़ विकृत सुनाई देती है, तो संगतता मोड आज़माएँ। कुछ डिवाइस पर यह धीमा हो सकता है। बदलाव अगले वाक्य से लागू होगा।</string>
+    <string name="compat_change">मोड बदलें</string>
+    <string name="compat_auto">अपने आप चुनें (सुझाया गया)</string>
+    <string name="compat_use">संगतता मोड इस्तेमाल करें</string>
+    <string name="compat_auto_standard">अपने आप चुना गया: सामान्य मोड</string>
+    <string name="compat_auto_active">अपने आप चुना गया: संगतता मोड</string>
+    <string name="compat_forced">संगतता मोड चालू है</string>
+    <string name="compat_auto_pending">अपने आप चुनें: अभी जाँच नहीं हुई</string>
+    <string name="compat_testing">संगतता मोड की जाँच हो रही है…</string>
+    <string name="compat_save_error">मोड सेव नहीं हुआ। फिर से कोशिश करें।</string>
 </resources>
