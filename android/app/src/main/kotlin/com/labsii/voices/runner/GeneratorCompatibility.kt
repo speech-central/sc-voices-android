@@ -67,7 +67,7 @@ internal class HeartProbe(private val profile: GeneratorProfile) {
 internal data class GeneratorTrial(
     val profile: GeneratorProfile, val passed: Boolean, val canContinue: Boolean,
     val nonFiniteBeforePcm: Boolean, val signature: HeartSignature?, val sample: SpeechSample?,
-    val renderer: String?, val report: String,
+    val renderer: String?, val report: String, val generatorFailureBeforePcm: Boolean = false,
 )
 
 internal object GeneratorSelection {
@@ -78,7 +78,7 @@ internal object GeneratorSelection {
         val a = run(GeneratorProfile.STANDARD)
         val first = a.signature
         val suspect = a.passed && first?.suspect() == true && (a.sample?.audioMs ?: -1L) in 2225L..2325L
-        val hardFailure = !a.passed && a.nonFiniteBeforePcm
+        val hardFailure = !a.passed && (a.nonFiniteBeforePcm || a.generatorFailureBeforePcm)
         if (!a.canContinue || (!suspect && !hardFailure && !forceCompatibility)) {
             val selected = a.takeIf { it.passed && !forceCompatibility }
             return Result(listOf(a), selected, a.profile.takeIf { a.passed }, "standard")
@@ -93,7 +93,7 @@ internal object GeneratorSelection {
         }
         val use = if (forceCompatibility) c.takeIf { it.passed } else auto
         val reason = when {
-            c.passed && hardFailure -> "nonfinite_recovered"
+            c.passed && hardFailure -> if (a.nonFiniteBeforePcm) "nonfinite_recovered" else "generator_failure_recovered"
             c.passed && confirmed -> "fixture_confirmed"
             forceCompatibility -> "user_override"
             a.passed -> "inconclusive_keep_standard"

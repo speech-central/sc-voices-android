@@ -398,11 +398,11 @@ class MainActivity : Activity() {
                 failure !is KokoroSelfTest.Interrupted && failure !is TimeoutCancellationException
             val signature = capture.probe.signature()
             val report = "Generator: ${profile.id}; real synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
-                "Own service entered: ${capture.entered}; retired: ${capture.finished.isCompleted}; numerical failure before PCM: ${capture.nonFiniteBeforePcm}\n" +
+                "Own service entered: ${capture.entered}; retired: ${capture.finished.isCompleted}; generator failure before PCM: ${capture.generatorFailureBeforePcm}; numerical failure before PCM: ${capture.nonFiniteBeforePcm}\n" +
                 "Fixture: ${signature ?: "unavailable"}; audioMs=${sample?.audioMs}; generationMs=${sample?.elapsedMs}\n" +
                 capture.report()
             return GeneratorTrial(profile, failure == null, safe, capture.nonFiniteBeforePcm,
-                signature, sample, capture.renderer, report)
+                signature, sample, capture.renderer, report, capture.generatorFailureBeforePcm)
         } finally { KokoroTestCapture.end(capture) }
     }
 

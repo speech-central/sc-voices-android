@@ -49,6 +49,7 @@ class KokoroSession internal constructor(
         LOW("low"),
     }
     class StartupDeadlineException(message: String) : IOException(message)
+    class NativeCommandFailure(val command: Long, val samples: Int, message: String) : IOException(message)
     class NonFiniteGeneratorException(val samples: Int) : IOException("Non-finite generator output after $samples samples")
     class InferenceDeadlineException(message: String) : IOException(message)
 
@@ -450,7 +451,7 @@ class KokoroSession internal constructor(
                                 "NONFINITE" -> throw NonFiniteGeneratorException(totalSamples)
                                 "OK" -> if (totalSamples == 0) throw IOException("Kokoro produced no audio")
                                 "CANCELLED" -> if (!request.cancelled.get()) throw IOException("Unexpected native cancellation")
-                                else -> throw IOException(
+                                else -> throw NativeCommandFailure(commandId, totalSamples,
                                     "Kokoro inference failed (command=$commandId, samples=$totalSamples): " +
                                         (target.lastNativeError.get() ?: "native worker reported ERROR without detail"),
                                 )

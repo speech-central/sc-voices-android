@@ -7,6 +7,12 @@ import java.util.UUID
 internal class KokoroTestCapture(val mode: KokoroWorkerMode, val profile: GeneratorProfile = GeneratorProfile.STANDARD) {
     val probe = HeartProbe(profile)
     @Volatile var nonFiniteBeforePcm = false
+    @Volatile var generatorFailureBeforePcm = false
+        private set
+    private var generatorCommand: Long? = null
+    @Synchronized fun nativeFailure(command: Long, samples: Int, emitted: Boolean) {
+        generatorFailureBeforePcm = command > 0 && command == generatorCommand && samples == 0 && !emitted
+    }
     val finished = kotlinx.coroutines.CompletableDeferred<Unit>()
     val token: String = UUID.randomUUID().toString()
     private val lines = ArrayDeque<String>()
@@ -15,6 +21,9 @@ internal class KokoroTestCapture(val mode: KokoroWorkerMode, val profile: Genera
     @Volatile var generationMs: Long? = null
     @Volatile var entered = false
     @Synchronized fun add(line: String) {
+        if (line.startsWith("KOKORO_STAGE command=") && line.endsWith(" generator_begin")) {
+            generatorCommand = line.substringAfter("command=").substringBefore(' ').toLongOrNull()
+        }
         probe.accept(line)
         if (line.startsWith("KOKORO_DEVICE ")) renderer = line.removePrefix("KOKORO_DEVICE ").take(500)
         if (lines.size == 100) lines.removeFirst()

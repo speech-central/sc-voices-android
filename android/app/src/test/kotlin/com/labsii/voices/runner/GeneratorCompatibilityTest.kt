@@ -51,6 +51,16 @@ class GeneratorCompatibilityTest {
         assertNull(select(hard, good.copy(passed = false)).selected)
     }
 
+    @Test fun zeroAudioNativeGeneratorFailureCanSelectCDespiteHealthyCheckpoints() = runBlocking {
+        val failed = good.copy(profile = a, passed = false, sample = null, generatorFailureBeforePcm = true)
+        val result = select(failed, good)
+        assertEquals(listOf(a,c), result.trials.map { it.profile })
+        assertEquals("generator_failure_recovered", result.reason)
+        assertEquals(c, result.automatic)
+        assertNull(select(failed, good.copy(passed = false)).automatic)
+        assertNull(select(failed.copy(canContinue = false)).selected)
+    }
+
     @Test fun manualChoiceDoesNotOverwriteAutomaticRecommendation() = runBlocking {
         val normal = good.copy(profile = a)
         assertEquals(a, select(normal).automatic)

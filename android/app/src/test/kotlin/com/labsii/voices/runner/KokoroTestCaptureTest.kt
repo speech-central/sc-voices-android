@@ -2,6 +2,19 @@ package com.labsii.voices.runner
 import org.junit.Assert.*
 import org.junit.Test
 class KokoroTestCaptureTest {
+    @org.junit.Test fun requiresMatchingNativeCommandAndNoAudio() {
+        val c = KokoroTestCapture(KokoroWorkerMode.EXECUTABLE)
+        c.nativeFailure(2,0,false)
+        org.junit.Assert.assertFalse(c.generatorFailureBeforePcm)
+        c.add("KOKORO_STAGE command=2 nativePid=7 monoMs=12 bootMs=12 generator_begin")
+        for ((id,samples,emitted) in listOf(Triple(3L,0,false),Triple(2L,1,false),Triple(2L,0,true))) {
+            c.nativeFailure(id,samples,emitted)
+            org.junit.Assert.assertFalse(c.generatorFailureBeforePcm)
+        }
+        c.nativeFailure(2,0,false)
+        org.junit.Assert.assertTrue(c.generatorFailureBeforePcm)
+    }
+
     @Test fun unknownModeKeepsExistingRuntime() {
         assertEquals(KokoroWorkerMode.EXECUTABLE, KokoroWorkerMode.fromId(null))
         assertEquals(KokoroWorkerMode.EXECUTABLE, KokoroWorkerMode.fromId("invalid"))

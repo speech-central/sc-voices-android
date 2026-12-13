@@ -346,6 +346,10 @@ class AdrenoTtsService : TextToSpeechService() {
             testSynthesisFailed = true
             state?.let { session.failRequest(it) }
             if (state?.cancelled?.get() != true) {
+                if (t is KokoroSession.NativeCommandFailure) {
+                    KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))
+                        ?.nativeFailure(t.command, t.samples, state?.emittedPcm != false)
+                }
                 if (t is KokoroSession.NonFiniteGeneratorException && t.samples == 0 && state?.emittedPcm == false) {
                     KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))?.nonFiniteBeforePcm = true
                 }
