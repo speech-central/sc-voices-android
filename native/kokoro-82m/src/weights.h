@@ -9,9 +9,12 @@
 
 // Always use portable Khronos headers (works for cross-compilation to Android)
 #include <CL/cl.h>
+#include "lstm_bias.h"
 
 class Weights {
 public:
+    LstmBiasCache lstm_bias;
+
     bool load(const std::string& bin_path, const std::string& meta_path, cl_context ctx);
 
     // Check if a tensor key exists in the weight file

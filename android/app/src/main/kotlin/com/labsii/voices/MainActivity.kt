@@ -325,7 +325,7 @@ class MainActivity : Activity() {
         }
         for ((label, change) in compatibilityViews) {
             label.setText(status)
-            change.isEnabled = !savingMode
+            change.isEnabled = !savingMode && !testingDevice
         }
     }
 
@@ -661,6 +661,7 @@ class MainActivity : Activity() {
                         return
                     } finally {
                         testingDevice = false
+                        refreshCompatibility()
                     }
                 }
                 showScreen(if (onboardingComplete) readyScreen else experienceScreen)

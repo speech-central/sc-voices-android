@@ -1,6 +1,4 @@
-SC Kokoro 0.6.42
-versionCode=63
-base=0.6.40 (60) + tested generator C from 0.6.41-beta2 (62)
-automaticFallback=true
-generatorProbe=heart1
+SC Kokoro 0.6.44
+versionCode=68
 ndk=30.0.16248370
+protocol=3

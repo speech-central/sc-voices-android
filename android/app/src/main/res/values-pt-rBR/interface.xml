@@ -62,10 +62,10 @@
   <string name="install_first">Instale e verifique as vozes no SC Kokoro antes de escolher a voz padrão.</string>
   <string name="open_app">Abrir SC Kokoro</string>
   <string name="saved">Voz padrão salva</string>
-  <string name="estimate_fast">Em velocidade normal, o Kokoro provavelmente acompanhará a leitura contínua em um app que prepare o próximo trecho com antecedência.</string>
-  <string name="estimate_near">Com o uso de buffer, o Kokoro normalmente deve acompanhar a leitura em velocidade normal. Pode haver pausas se um trecho demorar mais para ficar pronto.</string>
-  <string name="estimate_slow">Em leituras longas com velocidade normal, o Kokoro pode não acompanhar o ritmo. O uso de buffer pode ajudar em trechos curtos.</string>
-  <string name="estimate_export">É provável que haja pausas na leitura contínua em velocidade normal. Para ouvir sem interrupções, considere exportar o áudio primeiro.</string>
+  <string name="estimate_fast">O Kokoro deve gerar a fala mais rápido do que em tempo real. Com um app de leitura que usa buffer de áudio, você deve conseguir ouvir sem interrupções na velocidade normal.</string>
+  <string name="estimate_near">O Kokoro deve gerar a fala em tempo real. Com um app de leitura que usa buffer de áudio, você deve conseguir ouvir na velocidade normal com apenas algumas pausas ocasionais.</string>
+  <string name="estimate_slow">O Kokoro pode gerar a fala um pouco mais devagar do que em tempo real. O buffer de áudio pode reduzir as pausas, mas em sessões longas talvez seja necessário diminuir a velocidade de reprodução.</string>
+  <string name="estimate_export">É pouco provável que o Kokoro consiga gerar a fala em tempo real. Para ouvir sem interrupções, considere exportar o áudio antes de reproduzi-lo.</string>
   <string name="background_reading_title">Leitura em segundo plano sem interrupções</string>
   <string name="background_reading_explanation">Em alguns dispositivos, pode ser necessário desativar a otimização de bateria para o SC Kokoro funcionar em segundo plano sem interrupções. Isso é opcional e pode aumentar o consumo de bateria.</string>
   <string name="background_reading_edit">Editar</string>

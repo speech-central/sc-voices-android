@@ -220,6 +220,45 @@ static void zero_buffer(cl_command_queue queue, cl_mem buf, int N) {
     nnopt_enqueue_profiled(queue, g_k_zero, 1, nullptr, &gws, nullptr, 0, nullptr, nullptr);
 }
 
+cl_mem LstmBiasCache::get(cl_context context, cl_command_queue queue, cl_mem ih, cl_mem hh,
+                          int elements, LstmBuffer& temporary) {
+    if (!ih || !hh || elements <= 0 || temporary.mem) return nullptr;
+    for (size_t i = 0; i < used_; ++i) {
+        const Entry& e = entries_[i];
+        if (e.ih == ih && e.hh == hh && e.elements == elements) return e.combined.mem;
+    }
+
+    const size_t bytes = sizeof(nnopt_storage_t) * elements;
+    cl_int err = CL_SUCCESS;
+    temporary.mem = clCreateBuffer(context, CL_MEM_READ_WRITE, bytes, nullptr, &err);
+    if (err != CL_SUCCESS || !temporary.mem) return nullptr;
+    std::vector<nnopt_storage_t> input(elements), recurrent(elements);
+    auto read = [&](cl_mem source, nnopt_storage_t* data) {
+        return clEnqueueReadBuffer(queue, source, CL_TRUE, 0, bytes, data, 0, nullptr, nullptr);
+    };
+    if (read(ih, input.data()) != CL_SUCCESS || read(hh, recurrent.data()) != CL_SUCCESS)
+        return nullptr;
+    for (int i = 0; i < elements; ++i) {
+#ifdef NNOPT_USE_FP16
+        input[i] = nnopt_f32_to_f16(nnopt_f16_to_f32(input[i]) + nnopt_f16_to_f32(recurrent[i]));
+#else
+        input[i] += recurrent[i];
+#endif
+    }
+    if (clEnqueueWriteBuffer(queue, temporary.mem, CL_TRUE, 0, bytes, input.data(),
+                             0, nullptr, nullptr) != CL_SUCCESS) return nullptr;
+
+    // A failed transfer must never publish a partially initialized buffer.
+    if (used_ == entries_.size()) return temporary.mem;
+    Entry& e = entries_[used_++];
+    e.ih = ih;
+    e.hh = hh;
+    e.elements = elements;
+    e.combined.mem = temporary.mem;
+    temporary.mem = nullptr;
+    return e.combined.mem;
+}
+
 // Apply one direction of LSTM. x_nlc is [T, in_size]. h_out is [T, H].
 // reverse=true processes time in reverse and writes out in original order
 // (so h_out[t] corresponds to backward-direction state at timestep t).
@@ -237,50 +276,29 @@ static int run_lstm_direction(OpenCLContext& cl_ctx, Weights& weights, cl_comman
     }
     int four_H = 4 * H;
 
-    // Precompute Wx[t, :] = W_ih @ x_t + b_ih for all t. Use pytorch_linear (treats x as [M=T, K=in_size]).
-    cl_mem Wx = alloc(cl_ctx, sizeof(nnopt_storage_t) * T * four_H);
+    // Wx excludes both biases; the recurrent kernel adds their sum.
+    LstmBuffer wxBuffer(alloc(cl_ctx, sizeof(nnopt_storage_t) * T * four_H));
+    cl_mem Wx = wxBuffer.mem;
+    if (!Wx) return -1;
     if (!pytorch_linear(queue, T, four_H, in_size, x_nlc, W_ih, Wx)) {
         NNOPT_ERROR("lstm: Wx pytorch_linear failed");
-        clReleaseMemObject(Wx);
         return -1;
     }
-    // Add b_ih to every row of Wx. (We can fold b_ih into the per-step gate sum, but cheaper to apply once here.)
-    // Reuse: a tiny inline kernel could do this; for simplicity write a host loop via a small kernel.
-    // Actually we already need to add b_hh inside lstm_step, so just add b_ih here via a broadcast.
-    // We'll use the concat kernel-launch infra; reuse zero+ a small bias add. To save effort, fold:
-    // pass b_ih separately into lstm_step. But our lstm_step already adds b_hh. Easier: precompute
-    // Wx_with_b = Wx + b_ih (broadcast). Reuse zero_buf? No. Quick host loop via a tiny kernel.
-    // For maximum simplicity here, we'll let lstm_step add b_ih: pass it as the "b_hh" arg and skip
-    // b_hh. But that breaks if we want both. Workaround: precompute b_combined = b_ih + b_hh on host
-    // and pass that as "b_hh" to lstm_step. PyTorch always sums the two biases per step, so the
-    // distinction is semantic only.
-    cl_mem b_combined = alloc(cl_ctx, sizeof(nnopt_storage_t) * four_H);
-    {
-        // Read b_ih and b_hh to host, sum, write back.
-        std::vector<float> bi(four_H), bh(four_H);
-#ifdef NNOPT_USE_FP16
-        std::vector<uint16_t> bi_h(four_H), bh_h(four_H), bs_h(four_H);
-        clEnqueueReadBuffer(queue, b_ih, CL_TRUE, 0, sizeof(uint16_t)*four_H, bi_h.data(), 0, nullptr, nullptr);
-        clEnqueueReadBuffer(queue, b_hh, CL_TRUE, 0, sizeof(uint16_t)*four_H, bh_h.data(), 0, nullptr, nullptr);
-        for (int i = 0; i < four_H; ++i) bs_h[i] = nnopt_f32_to_f16(nnopt_f16_to_f32(bi_h[i]) + nnopt_f16_to_f32(bh_h[i]));
-        clEnqueueWriteBuffer(queue, b_combined, CL_TRUE, 0, sizeof(uint16_t)*four_H, bs_h.data(), 0, nullptr, nullptr);
-#else
-        clEnqueueReadBuffer(queue, b_ih, CL_TRUE, 0, sizeof(float)*four_H, bi.data(), 0, nullptr, nullptr);
-        clEnqueueReadBuffer(queue, b_hh, CL_TRUE, 0, sizeof(float)*four_H, bh.data(), 0, nullptr, nullptr);
-        for (int i = 0; i < four_H; ++i) bi[i] += bh[i];
-        clEnqueueWriteBuffer(queue, b_combined, CL_TRUE, 0, sizeof(float)*four_H, bi.data(), 0, nullptr, nullptr);
-#endif
+    LstmBuffer temporary;
+    cl_mem b_combined = weights.lstm_bias.get(cl_ctx.context(), queue, b_ih, b_hh, four_H, temporary);
+    if (!b_combined) {
+        NNOPT_ERROR_FMT("lstm: bias preparation failed for %s%s", wprefix.c_str(), suffix.c_str());
+        return -1;
     }
 
     // h, c double-buffered.
-    cl_mem h_a = alloc(cl_ctx, sizeof(nnopt_storage_t) * H);
-    cl_mem h_b = alloc(cl_ctx, sizeof(nnopt_storage_t) * H);
-    cl_mem c_a = alloc(cl_ctx, sizeof(nnopt_storage_t) * H);
-    cl_mem c_b = alloc(cl_ctx, sizeof(nnopt_storage_t) * H);
-    zero_buffer(queue, h_a, H);
-    zero_buffer(queue, c_a, H);
-
-    cl_mem h_in = h_a, h_outk = h_b, c_in = c_a, c_outk = c_b;
+    const auto bytes = sizeof(nnopt_storage_t) * H;
+    LstmBuffer ha(alloc(cl_ctx, bytes)), hb(alloc(cl_ctx, bytes));
+    LstmBuffer ca(alloc(cl_ctx, bytes)), cb(alloc(cl_ctx, bytes));
+    if (!ha.mem || !hb.mem || !ca.mem || !cb.mem) return -1;
+    zero_buffer(queue, ha.mem, H);
+    zero_buffer(queue, ca.mem, H);
+    cl_mem c_in = ca.mem, c_outk = cb.mem;
 
     // Whole recurrence in ONE kernel launch when the workgroup can hold H
     // lanes; falls back to the per-step kernel otherwise.
@@ -301,7 +319,7 @@ static int run_lstm_direction(OpenCLContext& cl_ctx, Weights& weights, cl_comman
         int wx_off = t * four_H;
         int hout_off = t * H;
         int t_prev = reverse ? (t + 1) : (t - 1);
-        cl_mem h_prev_buf = (step == 0) ? h_a /* zeros */ : h_out;
+        cl_mem h_prev_buf = (step == 0) ? ha.mem /* zeros */ : h_out;
         int hprev_off = (step == 0) ? 0 : t_prev * H;
         clSetKernelArg(g_k_lstm_step_off, 0, sizeof(cl_mem), &Wx);
         clSetKernelArg(g_k_lstm_step_off, 1, sizeof(int), &wx_off);
@@ -320,10 +338,6 @@ static int run_lstm_direction(OpenCLContext& cl_ctx, Weights& weights, cl_comman
     }
     }
 
-    clReleaseMemObject(Wx);
-    clReleaseMemObject(b_combined);
-    clReleaseMemObject(h_a); clReleaseMemObject(h_b);
-    clReleaseMemObject(c_a); clReleaseMemObject(c_b);
     return 0;
 }
 
@@ -334,23 +348,18 @@ extern "C" int prim_bilstm(OpenCLContext& cl_ctx, Weights& weights, cl_command_q
                            cl_mem x_nlc, cl_mem out_nlc,
                            int T, int in_size, int H) {
     if (!ensure_built(cl_ctx)) return -1;
-    cl_mem fwd = alloc(cl_ctx, sizeof(nnopt_storage_t) * T * H);
-    cl_mem bwd = alloc(cl_ctx, sizeof(nnopt_storage_t) * T * H);
-    if (run_lstm_direction(cl_ctx, weights, queue, wprefix, "", x_nlc, T, in_size, H, fwd, false) != 0) {
-        clReleaseMemObject(fwd); clReleaseMemObject(bwd); return -1;
-    }
-    if (run_lstm_direction(cl_ctx, weights, queue, wprefix, "_reverse", x_nlc, T, in_size, H, bwd, true) != 0) {
-        clReleaseMemObject(fwd); clReleaseMemObject(bwd); return -1;
-    }
+    const auto bytes = sizeof(nnopt_storage_t) * T * H;
+    LstmBuffer fwd(alloc(cl_ctx, bytes)), bwd(alloc(cl_ctx, bytes));
+    if (!fwd.mem || !bwd.mem) return -1;
+    if (run_lstm_direction(cl_ctx, weights, queue, wprefix, "", x_nlc, T, in_size, H, fwd.mem, false) != 0) return -1;
+    if (run_lstm_direction(cl_ctx, weights, queue, wprefix, "_reverse", x_nlc, T, in_size, H, bwd.mem, true) != 0) return -1;
     // Concat -> [T, 2H]
-    clSetKernelArg(g_k_concat_lstm, 0, sizeof(cl_mem), &fwd);
-    clSetKernelArg(g_k_concat_lstm, 1, sizeof(cl_mem), &bwd);
+    clSetKernelArg(g_k_concat_lstm, 0, sizeof(cl_mem), &fwd.mem);
+    clSetKernelArg(g_k_concat_lstm, 1, sizeof(cl_mem), &bwd.mem);
     clSetKernelArg(g_k_concat_lstm, 2, sizeof(cl_mem), &out_nlc);
     clSetKernelArg(g_k_concat_lstm, 3, sizeof(int), &T);
     clSetKernelArg(g_k_concat_lstm, 4, sizeof(int), &H);
     size_t gws[2] = {(size_t)T, (size_t)(2*H)};
     nnopt_enqueue_profiled(queue, g_k_concat_lstm, 2, nullptr, gws, nullptr, 0, nullptr, nullptr);
-    clReleaseMemObject(fwd);
-    clReleaseMemObject(bwd);
     return 0;
 }

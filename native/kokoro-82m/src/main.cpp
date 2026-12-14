@@ -185,7 +185,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    fprintf(stderr, "[engine] kokoro build: 0.6.42 protocol=3\n");
+    fprintf(stderr, "[engine] kokoro build: 0.6.44 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -483,7 +483,7 @@ int main(int argc, char** argv) {
     // A blank line or EOF exits the REPL cleanly.
     if (serve_stream_mode) {
 #ifdef NNOPT_TTS_STREAMING
-        // Android enables this only in debug builds. Keep the release hot path
+        // Debug builds and the setup speech test only. Keep ordinary reading
         // free of clocks and emit one private protocol record per SAY.
         const bool diagnostics = [] {
             const char* value = std::getenv("NNOPT_DIAGNOSTICS");
@@ -504,7 +504,7 @@ int main(int argc, char** argv) {
         startup_marker("phonemizer_end", voice.c_str());
 
         // Protocol v3 pairs every audio/terminal frame with a command ID.
-        std::fprintf(stderr, "ready. protocol=3 build=0.6.42\n");
+        std::fprintf(stderr, "ready. protocol=3 build=0.6.44\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;

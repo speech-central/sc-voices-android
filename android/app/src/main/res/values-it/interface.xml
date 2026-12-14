@@ -62,10 +62,10 @@
   <string name="install_first">Installa e verifica le voci in SC Kokoro prima di scegliere quella predefinita.</string>
   <string name="open_app">Apri SC Kokoro</string>
   <string name="saved">Voce predefinita salvata</string>
-  <string name="estimate_fast">A velocità normale, Kokoro dovrebbe riuscire a leggere senza interruzioni con un’app che prepara in anticipo il brano successivo.</string>
-  <string name="estimate_near">Con il buffering, Kokoro dovrebbe in genere tenere il passo a velocità normale. Potresti sentire delle pause se un brano richiede più tempo.</string>
-  <string name="estimate_slow">Nelle letture lunghe a velocità normale, Kokoro potrebbe non tenere il passo. Il buffering può aiutare con i brani brevi.</string>
-  <string name="estimate_export">Durante la lettura continua a velocità normale sono probabili delle pause. Per ascoltare senza interruzioni, puoi prima esportare l’audio.</string>
+  <string name="estimate_fast">Kokoro dovrebbe generare la voce più velocemente che in tempo reale. Con un’app di lettura che supporta il buffering audio, dovresti poter ascoltare a velocità normale senza interruzioni.</string>
+  <string name="estimate_near">Kokoro dovrebbe generare la voce in tempo reale. Con un’app di lettura che supporta il buffering audio, dovresti poter ascoltare a velocità normale con solo qualche pausa occasionale.</string>
+  <string name="estimate_slow">Kokoro potrebbe generare la voce un po’ più lentamente che in tempo reale. Il buffering audio può ridurre le pause, ma per ascolti prolungati potrebbe essere necessario ridurre la velocità di riproduzione.</string>
+  <string name="estimate_export">È improbabile che Kokoro riesca a generare la voce in tempo reale. Per ascoltare senza interruzioni, valuta la possibilità di esportare l’audio prima di riprodurlo.</string>
   <string name="background_reading_title">Lettura in background senza interruzioni</string>
   <string name="background_reading_explanation">Su alcuni dispositivi, per leggere in background senza interruzioni occorre escludere SC Kokoro dall’ottimizzazione della batteria. L’impostazione è facoltativa e può aumentare i consumi.</string>
   <string name="background_reading_edit">Modifica</string>

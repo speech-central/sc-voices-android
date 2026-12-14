@@ -1,3 +1,15 @@
+# 0.6.44 (68) — Faster synthesis and lower GPU memory use
+
+- Reuse temporary GPU buffers to reduce memory pressure and avoid unnecessary retries on longer passages.
+- Reduce repeated calculations in the audio transforms and cache constant LSTM biases while the model is loaded.
+- Clarify whether the device can generate speech in real time and when a reading app with audio buffering can help. Updated all six interface languages.
+
+The improvements apply to standard and compatibility modes. Existing verified models and voices can be reused.
+
+# 0.6.43 (64) — Automatic generator recovery
+
+Setup can try compatibility mode after a confirmed native generator failure before PCM.
+
 # 0.6.42 (63) — Compatibility mode
 
 Regular release following 0.6.40 (60) and 0.6.41-beta2 (62). A new **Compatibility mode** setting lets listeners override Automatic if speech sounds distorted. Setup checks the fixed reading sample for the generator problem reported on a Samsung Xclipse GPU. It keeps a working standard result when the comparison is inconclusive. During reading a specific numerical failure before any audio can be retried once. Service-host fallback stays automatic. The diagnostic comparison screen and audio exports are not part of this release.

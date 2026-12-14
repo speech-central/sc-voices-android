@@ -62,10 +62,10 @@
   <string name="install_first">Instala y verifica las voces en SC Kokoro antes de elegir la predeterminada.</string>
   <string name="open_app">Abrir SC Kokoro</string>
   <string name="saved">Voz predeterminada guardada</string>
-  <string name="estimate_fast">A velocidad normal, Kokoro probablemente mantendrá el ritmo de lectura si la aplicación prepara el siguiente pasaje con antelación.</string>
-  <string name="estimate_near">Con un búfer, Kokoro suele mantener el ritmo a velocidad normal. Puede haber pausas si algún pasaje tarda más en prepararse.</string>
-  <string name="estimate_slow">En lecturas largas a velocidad normal, es posible que Kokoro no mantenga el ritmo. El búfer puede ayudar con los pasajes cortos.</string>
-  <string name="estimate_export">Es probable que haya pausas al leer de forma continua a velocidad normal. Para escuchar sin interrupciones, exporta primero el audio.</string>
+  <string name="estimate_fast">Kokoro debería generar voz más rápido que en tiempo real. Con una aplicación de lectura que almacene el audio en búfer, deberías poder escuchar sin interrupciones a velocidad normal.</string>
+  <string name="estimate_near">Kokoro debería generar voz en tiempo real. Con una aplicación de lectura que almacene el audio en búfer, deberías poder escuchar a velocidad normal con solo alguna pausa ocasional.</string>
+  <string name="estimate_slow">Es posible que Kokoro genere voz un poco más despacio que en tiempo real. El uso de un búfer de audio puede reducir las pausas, pero en sesiones largas quizá tengas que bajar la velocidad de reproducción.</string>
+  <string name="estimate_export">Es poco probable que Kokoro pueda generar voz en tiempo real. Para escuchar sin interrupciones, considera exportar el audio antes de reproducirlo.</string>
   <string name="background_reading_title">Lectura en segundo plano sin interrupciones</string>
   <string name="background_reading_explanation">En algunos dispositivos es necesario desactivar la optimización de batería para SC Kokoro para que lea en segundo plano sin interrupciones. Es opcional y puede aumentar el consumo de batería.</string>
   <string name="background_reading_edit">Editar</string>

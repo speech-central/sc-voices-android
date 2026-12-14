@@ -62,10 +62,10 @@
   <string name="install_first">Install and verify the voices in SC Kokoro before choosing a default.</string>
   <string name="open_app">Open SC Kokoro</string>
   <string name="saved">Default voice saved</string>
-  <string name="estimate_fast">At normal speed, Kokoro will likely keep up with continuous reading in an app that prepares the next passage ahead of time.</string>
-  <string name="estimate_near">Kokoro should usually keep up at normal speed with buffering. You may hear pauses when a passage takes longer to prepare.</string>
-  <string name="estimate_slow">Kokoro may fall behind during longer reading sessions at normal speed. Buffering can help with short passages.</string>
-  <string name="estimate_export">Expect pauses during continuous reading at normal speed. For uninterrupted listening, consider exporting the audio first.</string>
+  <string name="estimate_fast">Kokoro should generate speech faster than real time. Expect uninterrupted listening at normal speed with a reading app that supports audio buffering.</string>
+  <string name="estimate_near">Kokoro should generate speech in real time. A reading app that supports audio buffering should provide mostly uninterrupted listening at normal speed, with occasional pauses.</string>
+  <string name="estimate_slow">Kokoro may generate speech slightly slower than real time. Audio buffering can reduce pauses, but longer reading sessions may require a lower playback speed.</string>
+  <string name="estimate_export">Kokoro is unlikely to generate speech in real time. For uninterrupted listening, consider exporting the audio before playback.</string>
   <string name="verify_file">Verifying %1$s</string>
   <string name="server_error">Cannot reach the download server. Check your connection or try another network, then retry.</string>
   <string name="timeout_error">The download timed out. Check your connection and retry to resume.</string>

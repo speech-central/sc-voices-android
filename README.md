@@ -15,7 +15,7 @@ The application and Android TTS engine use the short display name **SC Kokoro**.
 0.98–1.02 leave pitch unchanged.
 See [pitch listening checks](docs/PITCH_TESTING.md).
 
-Package ID: `com.labsii.voices`. Version: **0.6.42 (63)**.
+Package ID: `com.labsii.voices`. Version: **0.6.44 (68)**.
 
 Requires **Android 11 (API 30)** or newer, matching Speech Central, and an
 ARM64-capable Android system. This is a distribution baseline, not a guarantee
@@ -88,8 +88,9 @@ The adaptive watchdog remains as bounded protection against native failures,
 with at most one retry before audio has been delivered. It cannot grant
 background execution. Cooperative cancellation, non-overlapping worker
 retirement, memory budgets, scratch reclamation and idle cleanup remain enabled.
-GPU priority stays low for interface responsiveness. Detailed diagnostics are
-limited to debug builds; release logs retain failures and deadline warnings.
+GPU priority stays low for interface responsiveness. Detailed traces are limited
+to debug builds and the device test. Normal release playback retains failure
+and deadline warnings.
 Native startup has a separate 30-second deadline, including process creation.
 For developer troubleshooting, see [startup and British-voice testing](docs/STARTUP_TESTING.md)
 and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
@@ -169,9 +170,13 @@ It does not imply that every OpenCL driver can run Kokoro successfully.
 The loader checks standard Android 16 system, Pixel, Mali and PowerVR library
 names, including `libOpenCL_system.so` and Pixel wrapper initialization, and
 tries another library when a candidate lacks core functions or cannot enumerate
-platforms. Adreno GPUs receive estimated
-experience ratings; other hardware is experimental and remains unrated.
-The actual speech test verifies operation, not sustained performance. See
+platforms.
+
+When a speech sample can be timed, the app estimates whether Kokoro can
+generate speech in real time. For continuous listening, use a reading app
+that buffers upcoming passages. Even fast generation can leave gaps if the
+app waits for each passage to finish playing before requesting the next one.
+The short test does not guarantee sustained performance. See
 [compatibility and installation checks](docs/COMPATIBILITY_TESTING.md).
 
 Existing downloads are retained on upgrade and hashed once to migrate to

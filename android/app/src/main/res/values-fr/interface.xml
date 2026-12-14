@@ -62,10 +62,10 @@
   <string name="install_first">Installez et vérifiez les voix dans SC Kokoro avant de choisir la voix par défaut.</string>
   <string name="open_app">Ouvrir SC Kokoro</string>
   <string name="saved">Voix par défaut enregistrée</string>
-  <string name="estimate_fast">À vitesse normale, Kokoro devrait pouvoir lire en continu si l’application prépare le passage suivant à l’avance.</string>
-  <string name="estimate_near">Avec la mise en mémoire tampon, Kokoro devrait généralement suivre à vitesse normale. Vous pourrez entendre des pauses si un passage prend plus de temps à préparer.</string>
-  <string name="estimate_slow">Lors de longues lectures à vitesse normale, Kokoro risque de prendre du retard. La mise en mémoire tampon peut aider pour les passages courts.</string>
-  <string name="estimate_export">Attendez-vous à des pauses en lecture continue à vitesse normale. Pour écouter sans interruption, pensez à exporter d’abord l’audio.</string>
+  <string name="estimate_fast">Kokoro devrait produire la voix plus vite qu’en temps réel. Avec une application de lecture qui met l’audio en mémoire tampon, vous devriez pouvoir écouter à vitesse normale sans interruption.</string>
+  <string name="estimate_near">Kokoro devrait produire la voix en temps réel. Avec une application de lecture qui met l’audio en mémoire tampon, vous devriez pouvoir écouter à vitesse normale avec seulement quelques pauses occasionnelles.</string>
+  <string name="estimate_slow">Kokoro risque de produire la voix un peu plus lentement qu’en temps réel. La mise en mémoire tampon peut réduire les pauses, mais une écoute prolongée peut nécessiter de diminuer la vitesse de lecture.</string>
+  <string name="estimate_export">Il est peu probable que Kokoro puisse produire la voix en temps réel. Pour une écoute sans interruption, pensez à exporter l’audio avant de l’écouter.</string>
   <string name="background_reading_title">Lecture en arrière-plan sans interruption</string>
   <string name="background_reading_explanation">Sur certains appareils, il faut désactiver l’optimisation de la batterie pour SC Kokoro afin de lire en arrière-plan sans interruption. Ce réglage facultatif peut augmenter la consommation.</string>
   <string name="background_reading_edit">Modifier</string>

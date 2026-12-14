@@ -166,6 +166,8 @@ Weights::~Weights() {
 }
 
 bool Weights::load(const std::string& bin_path, const std::string& meta_path, cl_context ctx) {
+    // A worker binds one set of immutable weight and derived bias buffers.
+    if (mapped_ || !tensors_.empty()) return false;
     ctx_ = ctx;
     NNOPT_CHECKPOINT("weights: opening binary file");
 

@@ -17,6 +17,8 @@
 #include "utils.h"
 #include "cancellation.h"
 #include "tts_gpu_guard.h"
+#include "generator_dsp.h"
+#include <chrono>
 #include <stdexcept>
 #include <algorithm>
 
@@ -1861,6 +1863,7 @@ struct GenArena {
     size_t pos = 0;
     size_t retained = 0;
     size_t reported = 0;
+
     size_t budget = 768ULL * 1024 * 1024;
     uint64_t generation = 0;   // bumps on any slot realloc → invalidates recordings
     void reset() { pos = 0; }  // grow-only: slots persist across T changes (streaming
@@ -3167,34 +3170,78 @@ static void dump_fp32(cl_command_queue queue, cl_mem buf, int N, const std::stri
     if (f) { fwrite(host.data(), sizeof(float), N, f); fclose(f); }
 }
 
-extern "C" int gen_apply_adainresblock1_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
+// Non-owning handles, valid only during one span invocation. Never retain
+// pointers to arena slots (the slot vector can move), rewind its cursor, or
+// share output/weight buffers. Convolution and normalization write all C*T
+// values before reading them; every block starts with the existing checkpoint.
+struct ResidualScratch {
+    cl_mem tmp1 = nullptr, tmp2 = nullptr, c1 = nullptr, c2 = nullptr;
+    int channels = 0, length = 0;
+    bool half_input = false, half_output = false;
+
+    bool prepare(OpenCLContext& ctx, int C, int T, bool half_in, bool half_out) {
+        if (tmp1) {
+            if (C != channels || T != length || half_in != half_input || half_out != half_output)
+                return false;
+        } else {
+            channels = C;
+            length = T;
+            half_input = half_in;
+            half_output = half_out;
+            const size_t n = (size_t)C * T;
+            const auto input = half_in ? alloc_f16 : alloc_fp32;
+            const auto output = half_out ? alloc_f16 : alloc_fp32;
+            tmp1 = input(ctx, n);
+            tmp2 = input(ctx, n);
+            c1 = output(ctx, n);
+            c2 = output(ctx, n);
+            if (!tmp1 || !tmp2 || !c1 || !c2) return false;
+        }
+        return true;
+    }
+};
+
+static int apply_residual_block(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
                                               const std::string& prefix,
                                               cl_mem x_f32,
                                               cl_mem ref_s_dec_fp16,  // fp16
                                               int C, int T,
-                                              int kernel_size, const int* dilations) {
+                                              int kernel_size, const int* dilations,
+                                              ResidualScratch* shared) {
     if (!ensure_built_gf(cl_ctx)) return -1;
     static int use_h16 = -1;
     if (use_h16 == -1) {
         const char* e = std::getenv("NNOPT_H16CONV");
         use_h16 = (precise_generator() || (e && e[0] == '0')) ? 0 : 1;
     }
-    cl_mem tmp1_h = use_h16 ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
-    cl_mem tmp2_h = use_h16 ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
     // Full half-math chain (half conv ALU; fp32 residual + fp32 norm stats).
     static int use_hmath = -1;
     if (use_hmath == -1) {
         const char* e = std::getenv("NNOPT_HMATH");
         use_hmath = (e && e[0] == '0') ? 0 : 1;
     }
-    cl_mem c1_h = (use_h16 && use_hmath) ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
-    cl_mem c2_h = (use_h16 && use_hmath) ? alloc_f16(cl_ctx, (size_t)C * T) : nullptr;
-
-    // The default full-half path does not use any of these FP32 temporaries.
-    cl_mem tmp1 = !use_h16 ? alloc_fp32(cl_ctx, (size_t)C * T) : nullptr;
-    cl_mem tmp2 = !use_h16 ? alloc_fp32(cl_ctx, (size_t)C * T) : nullptr;
-    cl_mem c1_out = !(use_h16 && use_hmath) ? alloc_fp32(cl_ctx, (size_t)C * T) : nullptr;
-    cl_mem c2_out = !(use_h16 && use_hmath) ? alloc_fp32(cl_ctx, (size_t)C * T) : nullptr;
+    if (shared && !g_gen_arena_active) return -1;
+    ResidualScratch local;
+    struct LocalRelease {
+        ResidualScratch& local;
+        ~LocalRelease() {
+            gen_release(local.tmp1);
+            gen_release(local.tmp2);
+            gen_release(local.c1);
+            gen_release(local.c2);
+        }
+    } release{local};
+    auto& scratch = shared ? *shared : local;
+    const bool half_out = use_h16 && use_hmath;
+    if (!scratch.prepare(cl_ctx, C, T, use_h16, half_out)) return -1;
+    cl_mem tmp1_h = use_h16 ? scratch.tmp1 : nullptr;
+    cl_mem tmp2_h = use_h16 ? scratch.tmp2 : nullptr;
+    cl_mem c1_h = half_out ? scratch.c1 : nullptr;
+    cl_mem c2_h = half_out ? scratch.c2 : nullptr;
+    cl_mem tmp1 = use_h16 ? nullptr : scratch.tmp1;
+    cl_mem tmp2 = use_h16 ? nullptr : scratch.tmp2;
+    cl_mem c1_out = half_out ? nullptr : scratch.c1;
+    cl_mem c2_out = half_out ? nullptr : scratch.c2;
 
     const int checkpoint = nnopt_tts_gpu_checkpoint(queue);
     if (checkpoint) return checkpoint;
@@ -3257,15 +3304,18 @@ extern "C" int gen_apply_adainresblock1_fp32(OpenCLContext& cl_ctx, Weights& wei
         }
         dump_fp32(queue, x_f32, C * T, "rb3_iter" + si + "_after_residual", prefix);
     }
-    gen_release(tmp1);
-    gen_release(tmp2);
-    if (tmp1_h) gen_release(tmp1_h);
-    if (tmp2_h) gen_release(tmp2_h);
-    if (c1_h) gen_release(c1_h);
-    if (c2_h) gen_release(c2_h);
-    gen_release(c1_out);
-    gen_release(c2_out);
     return 0;
+}
+
+// Keep the legacy decoder ABI. Its calls do not share workspace.
+extern "C" int gen_apply_adainresblock1_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
+                                              const std::string& prefix,
+                                              cl_mem x_f32,
+                                              cl_mem ref_s_dec_fp16,  // fp16
+                                              int C, int T,
+                                              int kernel_size, const int* dilations) {
+    return apply_residual_block(cl_ctx, weights, queue, prefix, x_f32, ref_s_dec_fp16,
+                                C, T, kernel_size, dilations, nullptr);
 }
 
 // Average 3 fp32 buffers
@@ -3669,26 +3719,8 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
             }
             har_source[t] = (float)std::tanh(s);
         }
-        // STFT center=True with Hann periodic window
-        std::vector<float> hann(n_fft);
-        for (int i = 0; i < n_fft; ++i) hann[i] = (float)(0.5 * (1.0 - std::cos(2.0 * M_PI * i / n_fft)));
-        for (int f = 0; f < T_high_stft; ++f) {
-            if ((f & 1023) == 0 && nnopt_tts_cancelled()) return -2;
-            int n0 = f * hop - n_fft / 2;
-            for (int k = 0; k < n_freq; ++k) {
-                double re = 0, im = 0;
-                for (int t = 0; t < n_fft; ++t) {
-                    int n = n0 + t;
-                    if (n >= 0 && n < T_audio_full) {
-                        double v = (double)har_source[n] * hann[t];
-                        double ang = -2.0 * M_PI * k * t / n_fft;
-                        re += v * std::cos(ang); im += v * std::sin(ang);
-                    }
-                }
-                har_host[k*T_high_stft + f] = (float)std::sqrt(re*re + im*im);
-                har_host[(n_freq+k)*T_high_stft + f] = (float)std::atan2(im, re);
-            }
-        }
+        const int rc = kokoro_dsp::forward(har_source, har_host);
+        if (rc) return rc;
     }
     TTS_GEN_CANCEL_POINT();
     // ─── Recording-stable persistent state (per T) ─────────────────────────
@@ -3808,6 +3840,10 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
 
     int span_L_cp = 0;
     auto span = [&](cl_command_queue q) -> int {
+        // The app uses the in-order live queue, with clFinish at each block.
+        // Do not change the slot sequence for recording or standalone callers.
+        const bool reuse = !s_rec_enabled && q == queue && nnopt_tts_cooperative();
+        ResidualScratch stage0, stage1;
         int gC = 512, gT = T_dec_final;
         cl_mem x_fp32 = s_gr.x;
 
@@ -3828,9 +3864,9 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         if (plain_conv1d_fp32(cl_ctx, weights, q, "decoder.module.generator.noise_convs.0",
                                har_fp32, nc0, T_high_stft, 6, 3, &Lnc0, &Cnc0) != 0 || Lnc0 != gT) return -1;
         {
-            if (gen_apply_adainresblock1_fp32(cl_ctx, weights, q,
+            if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.noise_res.0",
-                                               nc0, refs, 256, gT, 7, resblock_dils) != 0) return -1;
+                                               nc0, refs, 256, gT, 7, resblock_dils, reuse ? &stage0 : nullptr) != 0) return -1;
             {
                 int N = 256 * gT;
                 clSetKernelArg(g_kf_add, 0, sizeof(cl_mem), &u0_out);
@@ -3846,10 +3882,10 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         for (int j = 0; j < 3; ++j) {
             r0[j] = alloc_fp32(cl_ctx, (size_t)gC * gT);
             copy_f32_k(q, u0_out, r0[j], gC * gT);
-            if (gen_apply_adainresblock1_fp32(cl_ctx, weights, q,
+            if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.resblocks." + std::to_string(j),
                                                r0[j], refs, gC, gT,
-                                               resblock_kernels[j], resblock_dils) != 0) return -1;
+                                               resblock_kernels[j], resblock_dils, reuse ? &stage0 : nullptr) != 0) return -1;
         }
         cl_mem xs0 = alloc_fp32(cl_ctx, (size_t)gC * gT);
         gen_avg_three_fp32(cl_ctx, q, r0[0], r0[1], r0[2], xs0, gC * gT);
@@ -3887,9 +3923,9 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         if (plain_conv1d_fp32(cl_ctx, weights, q, "decoder.module.generator.noise_convs.1",
                                har_fp32, nc1, T_high_stft, 1, 0, &Lnc1, &Cnc1) != 0 || Lnc1 != gT) return -1;
         {
-            if (gen_apply_adainresblock1_fp32(cl_ctx, weights, q,
+            if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.noise_res.1",
-                                               nc1, refs, 128, gT, 11, resblock_dils) != 0) return -1;
+                                               nc1, refs, 128, gT, 11, resblock_dils, reuse ? &stage1 : nullptr) != 0) return -1;
             {
                 int N = 128 * gT;
                 clSetKernelArg(g_kf_add, 0, sizeof(cl_mem), &padded);
@@ -3905,10 +3941,10 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         for (int j = 0; j < 3; ++j) {
             r1[j] = alloc_fp32(cl_ctx, (size_t)gC * gT);
             copy_f32_k(q, padded, r1[j], gC * gT);
-            if (gen_apply_adainresblock1_fp32(cl_ctx, weights, q,
+            if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.resblocks." + std::to_string(3+j),
                                                r1[j], refs, gC, gT,
-                                               resblock_kernels[j], resblock_dils) != 0) return -1;
+                                               resblock_kernels[j], resblock_dils, reuse ? &stage1 : nullptr) != 0) return -1;
         }
         cl_mem xs1 = alloc_fp32(cl_ctx, (size_t)gC * gT);
         gen_avg_three_fp32(cl_ctx, q, r1[0], r1[1], r1[2], xs1, gC * gT);
@@ -4024,30 +4060,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         // Host fp64 path (NNOPT_HOST_ISTFT=1): cpost readback + CPU loop.
         std::vector<float> cpost_host((size_t)22 * L_cp);
         if (clEnqueueReadBuffer(queue, cpost_out, CL_TRUE, 0, sizeof(float) * 22 * L_cp, cpost_host.data(), 0, nullptr, nullptr) != CL_SUCCESS) return -1;
-        std::vector<double> hann(n_fft);
-        for (int i = 0; i < n_fft; ++i) hann[i] = 0.5 * (1.0 - std::cos(2.0 * M_PI * i / n_fft));
-        std::vector<double> norm_buf(T_audio, 0.0);
-        for (int f = 0; f < L_cp; ++f) {
-            for (int t = 0; t < n_fft; ++t) {
-                double s = std::exp((double)cpost_host[0*L_cp + f]) * std::cos(std::sin((double)cpost_host[n_freq*L_cp + f]));
-                for (int k = 1; k < n_freq - 1; ++k) {
-                    double mag_k = std::exp((double)cpost_host[k*L_cp + f]);
-                    double phase_k = std::sin((double)cpost_host[(n_freq+k)*L_cp + f]);
-                    double ang = 2.0 * M_PI * k * t / n_fft + phase_k;
-                    s += 2.0 * mag_k * std::cos(ang);
-                }
-                double mag_n = std::exp((double)cpost_host[(n_freq-1)*L_cp + f]);
-                double phase_n = std::sin((double)cpost_host[(n_freq+n_freq-1)*L_cp + f]);
-                s += mag_n * std::cos(M_PI * t + phase_n);
-                s /= (double)n_fft;
-                int oi = f * hop + t;
-                if (oi < T_audio) {
-                    audio[oi] += hann[t] * s;
-                    norm_buf[oi] += hann[t] * hann[t];
-                }
-            }
-        }
-        for (int i = 0; i < T_audio; ++i) if (norm_buf[i] > 1e-10) audio[i] /= norm_buf[i];
+        kokoro_dsp::inverse(cpost_host, audio);
     }
 
     // center=True trim + DC removal. NO loudness normalization: the reference
