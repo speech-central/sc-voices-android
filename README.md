@@ -9,13 +9,11 @@ The Android `TextToSpeechService` integration is based on the architecture of
 
 SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
-The application and Android TTS engine use the short display name **SC Kokoro**.
+**Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-**Pitch:** user-requested ratios 0.76–1.24 use formant-preserving adjustment;
-0.98–1.02 leave pitch unchanged.
-See [pitch listening checks](docs/PITCH_TESTING.md).
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0** uses Android version code **106** and the package ID `com.labsii.voices`.
 
-Package ID: `com.labsii.voices`. Version: **0.6.44 (68)**.
+Pitch changes from 76% through 124% are applied directly to the predicted voice pitch. Requests from 60% to 150% are supported. Beyond the native range, the waveform processor applies the remaining pitch change. See the [pitch listening checks](docs/PITCH_TESTING.md).
 
 Requires **Android 11 (API 30)** or newer, matching Speech Central, and an
 ARM64-capable Android system. This is a distribution baseline, not a guarantee
@@ -70,6 +68,18 @@ TTS data is available.
 
 Leave **Compatibility mode** on **Automatic** for normal reading. Setup tests real speech on the device. It keeps the standard generator when synthesis succeeds without evidence of that fault, and can select compatibility mode when it confirms a known generator fault. If speech still sounds distorted, choose **Change mode → Use compatibility mode**. Switching back to Automatic restores the tested choice. Selection of the private Android service remains automatic.
 
+## GPU optimizations
+
+Setup uses the original reference sample to choose the standard or compatibility generator. During reading, the worker checks the active OpenCL device and its capabilities. It uses fixed kernel layouts without a tuning pass.
+
+| GPU and mode | Reading path |
+| --- | --- |
+| Adreno in standard mode, including the 619 | FP16 texture tiles for plBERT and the decoder, sliding windows and packed dilated convolution |
+| DOT8-capable Adreno in standard mode, including the 840 | Integer dot products, reusable activation buffers and rolling convolution. KHR packed matrix tiles on supported drivers, with FP16 fallback |
+| Xclipse in compatibility mode, including the 540 | Strict FP32 generator, FP16 matrix tiles, selected FP32 convolutions and a double-precision inverse transform table |
+
+The three paths overlap harmonic preparation on the CPU with independent inference work. The existing generator and matrix implementations remain available on other devices and as fallbacks. Results depend on the driver, voice, speech rate and input. The optimizations can change samples and token timing.
+
 ## Background reading
 
 The experience and status screens show the actual Android battery-optimization
@@ -88,9 +98,9 @@ The adaptive watchdog remains as bounded protection against native failures,
 with at most one retry before audio has been delivered. It cannot grant
 background execution. Cooperative cancellation, non-overlapping worker
 retirement, memory budgets, scratch reclamation and idle cleanup remain enabled.
-GPU priority stays low for interface responsiveness. Detailed traces are limited
-to debug builds and the device test. Normal release playback retains failure
-and deadline warnings.
+GPU priority stays low for interface responsiveness. The release setup check
+uses two short measurements to select the generator. During playback the
+release build retains failure and deadline warnings.
 Native startup has a separate 30-second deadline, including process creation.
 For developer troubleshooting, see [startup and British-voice testing](docs/STARTUP_TESTING.md)
 and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
@@ -128,14 +138,13 @@ cd ../../android
 
 `prepare_assets.sh` packages the native executable as `libkokoro.so`, packages
 `libclblast.so` and `libkokoro_opencl.so`, and copies the kernels and phoneme vocabulary into APK assets.
+The private Android service uses the same inference implementation in `libkokoro_service.so`.
 This staging is also a Gradle build task, so **Build APK** in Android Studio and
 `./gradlew :app:assembleDebug` perform it automatically on a clean checkout.
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Install `android/app/build/outputs/apk/debug/app-debug.apk`, open **SC Kokoro**,
-and leave it open until Kokoro reports ready. Then choose **SC Kokoro** in the
-Android text-to-speech settings.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0 RC**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -159,10 +168,9 @@ switching and cancellation on a device without a debugger.
 The current native target is arm64-v8a and requires a device OpenCL driver. The
 engine tries any accessible, working OpenCL FP16 device, with GPUs preferred.
 Vendor names and preliminary capability checks do not block downloads. After
-installation, the app gathers OpenCL diagnostics and tries a short, silent
-synthesis through the actual Android TTS service, even if the probe failed.
+installation, the app runs a short, silent synthesis through the Android TTS service.
 The test runs once per app installation/update or Android build change on all
-GPUs. Failure offers **Retry device test**, **Copy diagnostics** and an optional
+GPUs. Failure offers **Retry device test** and an optional
 link to the less demanding ToBe SAID offline TTS engine. It retains the
 downloaded files and does not hide installed voices from other apps.
 It does not imply that every OpenCL driver can run Kokoro successfully.
@@ -172,8 +180,9 @@ names, including `libOpenCL_system.so` and Pixel wrapper initialization, and
 tries another library when a candidate lacks core functions or cannot enumerate
 platforms.
 
-When a speech sample can be timed, the app estimates whether Kokoro can
-generate speech in real time. For continuous listening, use a reading app
+Only debug builds expose detailed diagnostic reports and dispatch logs.
+The reading estimate comes from the short reference setup test. Ordinary
+reading can be faster. For continuous listening, use a reading app
 that buffers upcoming passages. Even fast generation can leave gaps if the
 app waits for each passage to finish playing before requesting the next one.
 The short test does not guarantee sustained performance. See

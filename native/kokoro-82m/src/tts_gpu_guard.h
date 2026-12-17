@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstdarg>
+#include <cstring>
 #include <ctime>
 #include <unistd.h>
 
@@ -23,7 +24,25 @@ inline bool nnopt_tts_stage_diagnostics() {
 // receives it. This distinguishes a paused reader from paused inference.
 // No extra GPU synchronization, events, sampling thread or clocks in release.
 inline void nnopt_tts_stage(const char* format, ...) {
-    if (nnopt_tts_stage_diagnostics()) {
+    if (!nnopt_tts_stage_diagnostics()) {
+        // Two signatures and the generator boundary are functional inputs to
+        // setup's A/C selection. No trace, clocks or file logging in release.
+        static const bool setup = [] {
+            const char* value = std::getenv("NNOPT_GENERATOR_PROBE");
+            return value && (!std::strcmp(value,"heart1") || !std::strcmp(value,"setup"));
+        }();
+        if (!setup || (std::strcmp(format,"generator_begin") &&
+                       std::strncmp(format,"probe=heart1 ",13))) return;
+        char marker[256];
+        va_list args;
+        va_start(args, format);
+        std::vsnprintf(marker, sizeof(marker), format, args);
+        va_end(args);
+        std::fprintf(stderr,"KOKORO_STAGE command=%llu %s\n",
+            (unsigned long long)nnopt_tts_active_id.load(std::memory_order_relaxed), marker);
+        std::fflush(stderr);
+        return;
+    } else {
         char stage[256];
         va_list args;
         va_start(args, format);

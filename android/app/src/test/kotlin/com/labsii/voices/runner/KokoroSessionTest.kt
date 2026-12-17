@@ -250,7 +250,7 @@ class KokoroSessionTest {
                 session.finishRequest(request)
             }
             assertEquals(1, starts)
-            assertEquals(listOf("0.76", "1.0", "1.24", "1.0"), commands.map { it.split(' ')[3] })
+            assertEquals(listOf("0.76", "1.01", "1.24", "1.0"), commands.map { it.split(' ')[3] })
             assertTrue(commands.all { it.split(' ')[2] == "1.250" })
         }
     }
@@ -430,7 +430,7 @@ class KokoroSessionTest {
         }
     }
 
-    @Test fun partialAudioGenericErrorsSetupAndPreciseWorkerDoNotRetry() = runBlocking {
+    @Test fun partialAudioReferenceErrorsSetupAndPreciseNonFiniteDoNotRetry() = runBlocking {
         for (condition in listOf("partial", "priorChunk", "generic", "setup", "precise", "secondAttempt")) {
             var launches = 0
             var commands = 0
@@ -451,6 +451,7 @@ class KokoroSessionTest {
             }) { session ->
                 val request = session.beginRequest(profile = if (condition == "precise") GeneratorProfile.COMPATIBLE
                     else GeneratorProfile.STANDARD, deviceTest = condition == "setup")
+                if (condition == "generic") request.optimizedReading = false
                 session.start(request, "heart", "en-us")
                 var audio = 0
                 suspend fun read() = session.speakWithRecovery(request, "heart", "en-us", "Test.", 1f,
@@ -462,6 +463,27 @@ class KokoroSessionTest {
                 assertFalse(request.recovered)
                 session.finishRequest(request)
             }
+        }
+    }
+
+    @Test fun optimizedNativeFailureRetriesOnceWithoutTilesBeforeAnyAudio() = runBlocking {
+        val options = mutableListOf<String>()
+        fixture(factory = {
+            val optimize = options.last() == "1"
+            FakeProcess { worker, line ->
+                val id = line.split(' ')[1]
+                if (optimize) worker.event("KOKORO_UTT_END $id ERROR") else worker.success(id)
+            }
+        }, onBuilder = { options.add(it.environment().getValue("NNOPT_OPTIMIZE")) }) { session ->
+            val request = session.beginRequest()
+            session.start(request, "heart", "en-us")
+            var deliveries = 0
+            session.speakWithRecovery(request, "heart", "en-us", "Hello.", 1f, null, 1000, 1.48f) { deliveries++ }
+            assertEquals(listOf("1", "0"), options)
+            assertEquals(1, deliveries)
+            assertTrue(request.retried)
+            assertFalse(request.recovered)
+            session.finishRequest(request)
         }
     }
 
@@ -698,6 +720,37 @@ class KokoroSessionTest {
             assertEquals(2, starts)
         }
     }
+    @Test fun bothHostsIsolateSetupAndEnableOptimizationsForReading() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-setup-isolation").toFile()
+        val launches = mutableListOf<Pair<String, String>>()
+        fun spawn(builder: ProcessBuilder): Process {
+            launches.add(File(builder.command().first()).name to builder.environment().getValue("NNOPT_OPTIMIZE"))
+            assertFalse(builder.environment().containsKey("NNOPT_DIAGNOSTICS"))
+            return FakeProcess { p, msg -> p.success(msg.split(' ')[1]) }
+        }
+        try {
+            for (mode in KokoroWorkerMode.entries) {
+                val suffix = if (mode == KokoroWorkerMode.EXECUTABLE) ".so" else "_service.so"
+                val normal = "libkokoro$suffix"
+                File(dir, normal).writeText("fixture")
+                launches.clear()
+                val session = KokoroSession(dir.path, dir, processFactory = ::spawn, serviceProcessFactory = ::spawn)
+                try {
+                    for (kind in listOf("fixture", "reading")) {
+                        val request = session.beginRequest(mode, profile = GeneratorProfile.COMPATIBLE,
+                            deviceTest = kind != "reading")
+                        request.measureFixture = request.deviceTest
+                        session.start(request, "heart", "en-us")
+                        session.speak(request, "test", 1f) {}
+                        session.finishRequest(request)
+                        if (request.deviceTest) assertTrue(session.awaitTestRetirement())
+                    }
+                    assertEquals(listOf(normal to "0", normal to "1"), launches)
+                } finally { session.close() }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
     @Test fun serviceModeUsesOnlyServiceFactoryAndRetiresBeforeModeChange() = runBlocking {
         val dir = Files.createTempDirectory("kokoro-mode-test").toFile()
         File(dir, "libkokoro.so").writeText("fixture")

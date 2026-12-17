@@ -32,7 +32,7 @@ class VoiceSettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = AppSettings(applicationContext)
-        setContentView(buildLoadingScreen())
+        setSafeContent(buildLoadingScreen())
         scope.launch { showVoices() }
     }
 
@@ -83,7 +83,7 @@ class VoiceSettingsActivity : Activity() {
                 }
             }
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setSafeContent(ScrollView(this).apply { addView(root) })
     }
 
     private fun addVoiceGroup(

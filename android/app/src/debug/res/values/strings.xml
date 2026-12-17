@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string translatable="false" name="app_name">SC Kokoro Debug</string>
+    <string translatable="false" name="system_tts_engine_name">SC Kokoro Debug</string>
+</resources>

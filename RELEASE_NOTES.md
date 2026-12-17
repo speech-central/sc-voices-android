@@ -1,3 +1,11 @@
+# SC Kokoro 1.0 (106)
+
+- Speeds up speech generation with separate paths for standard Adreno, DOT8-capable Adreno, and Xclipse in compatibility mode. The device chooses automatically.
+- Changes pitch in the model wherever possible, including small changes near 100%. The engine accepts requests from 60% to 150%.
+- Keeps controls clear of system bars, display cutouts, and the on-screen keyboard.
+- Adds a note about how Speech Central funds SC Kokoro in all six interface languages.
+- Retains the silent setup check, manual compatibility override, voice selection, and background reading settings. Detailed reports are available in debug builds.
+
 # 0.6.44 (68) — Faster synthesis and lower GPU memory use
 
 - Reuse temporary GPU buffers to reduce memory pressure and avoid unnecessary retries on longer passages.

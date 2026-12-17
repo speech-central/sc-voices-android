@@ -8,8 +8,7 @@
 namespace nnopt_tts {
 inline float effective_pitch(float requested) {
     if (!std::isfinite(requested) || requested <= 0.f) return 1.f;
-    const float pitch = std::clamp(requested, 0.76f, 1.24f);
-    return pitch >= 0.98f && pitch <= 1.02f ? 1.f : pitch;
+    return std::clamp(requested, 0.60f, 1.50f);
 }
 
 // time_ratio is output/input duration. Neutral pitch and tempo bypass allocation.

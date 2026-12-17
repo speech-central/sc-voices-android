@@ -34,7 +34,6 @@ import com.labsii.voices.runner.KokoroTestCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -190,7 +189,8 @@ class AdrenoTtsService : TextToSpeechService() {
             val capture = KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))
             capture?.entered = true
             val saved = readingSettings
-            val current = session.beginRequest(capture?.mode ?: saved.workerMode, capture?.let { { line -> it.add(line) } },
+            val evidence: ((String) -> Unit)? = if (capture == null) null else capture::add
+            val current = session.beginRequest(capture?.mode ?: saved.workerMode, evidence,
                 capture?.profile ?: saved.generator.effective, deviceTest = capture != null)
             state = current
             activeRequest = current
@@ -215,10 +215,12 @@ class AdrenoTtsService : TextToSpeechService() {
             }
             if (BuildConfig.DEBUG) Log.i(TAG, "Synthesis begin id=${current.id}, voice=${voice.voiceName}")
             logPowerState("request_begin", current.id)
-            val chunks = SystemTtsText.chunks(request.charSequenceText ?: "", voice.locale)
+            val prepared = SystemTtsText.chunks(request.charSequenceText ?: "", voice.locale)
+            val fixture = capture != null && prepared.size == 1 &&
+                HeartFixture.matches(voice.id, prepared.single(), request.speechRate, request.pitch)
+            current.measureFixture = fixture
+            val chunks = prepared
             chunkCount = chunks.size
-            current.measureFixture = capture != null && chunks.size == 1 &&
-                HeartFixture.matches(voice.id, chunks.single(), request.speechRate, request.pitch)
             if (debug != null) {
                 textChars = chunks.sumOf { it.length }
                 Log.i(TAG, "KOKORO_PREP stage=text_prepared id=${current.id} " +
@@ -253,8 +255,8 @@ class AdrenoTtsService : TextToSpeechService() {
                 }
             } finally {
                 if (debug != null) {
-                    startupAwakeNs += System.nanoTime() - startupStartedNs
                     startupElapsedMs += SystemClock.elapsedRealtime() - startupStartedRealMs
+                    startupAwakeNs += System.nanoTime() - startupStartedNs
                 }
             }
             val testStartMs = capture?.let { SystemClock.elapsedRealtime() }

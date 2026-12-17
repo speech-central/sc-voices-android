@@ -12,6 +12,7 @@ extern "C" cl_int CL_API_CALL clReleaseMemObject(cl_mem m) { ++releases; delete 
 int main() {
     TtsCommand command;
     assert(tts_parse_say("SAY 1 1.25 0.76 A regular sentence.", command));
+    
     assert(command.id == 1 && command.model_rate == 1.25f && command.time_ratio == 1.0 && command.pitch == 0.76f && command.text == "A regular sentence.");
     assert(tts_parse_say("SAY 2 3 1 Fast.", command) && command.model_rate == 2.f && command.time_ratio == 2.0/3);
     assert(tts_parse_say("SAY 3 12 1 Faster.", command) && command.model_rate == 2.f && command.time_ratio == 1.0/3);
@@ -24,9 +25,22 @@ int main() {
     assert(!tts_parse_say("SAY 1 1 nan Bad.", command));
     assert(!tts_parse_say("SAY 1 1 inf Bad.", command));
     assert(!tts_parse_say("SAY 1 1 Hello.", command));
-    assert(tts_parse_say("SAY 1 1 1.02 Hello.", command) && command.pitch == 1.f);
+    for (int pct=50;pct<=160;++pct) {
+        assert(tts_parse_say("SAY 1 1 " + std::to_string(pct/100.f) + " Test.", command));
+        float base=std::clamp(command.pitch,.76f,1.24f);
+        float residual=command.pitch/base;
+        assert(residual>=.76f && residual<=1.24f);
+        assert((residual==1.f)==(pct>=76 && pct<=124));
+        assert(std::abs(base*residual-std::clamp(pct,60,150)/100.f)<1e-5f);
+    }
+    for (float f : {.98f, .99f, 1.f, 1.01f, 1.02f}) {
+        assert(tts_parse_say("SAY 1 1 " + std::to_string(f) + " Hello.", command));
+        assert(command.pitch == f);
+        assert(nnopt_tts::effective_pitch(command.pitch) == f);
+    }
+    assert(tts_parse_say("SAY 1 1 1.02 Hello.", command) && command.pitch == 1.02f);
     assert(tts_parse_say("SAY 1 1 1.02001 Hello.", command) && command.pitch > 1.02f);
-    assert(tts_parse_say("SAY 1 1 9 Hello.", command) && command.pitch == 1.24f);
+    assert(tts_parse_say("SAY 1 1 9 Hello.", command) && command.pitch == 1.50f);
     nnopt_tts_cancel(10); // Cancel before dequeue must not be erased by begin.
     nnopt_tts_begin(10);
     assert(nnopt_tts_cancelled());

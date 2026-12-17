@@ -139,15 +139,18 @@ static Driver& driver() {
             }
             if (!missing && status == CL_SUCCESS && count > 0 && count <= 64) {
                 selected = candidate;
-                fprintf(stderr, "KOKORO_OPENCL selected=%s wrapper=%s\n", path, candidate.lookup ? "yes" : "no");
+                if (const char* diag = std::getenv("NNOPT_DIAGNOSTICS"); diag && diag[0] == '1')
+                    fprintf(stderr, "KOKORO_OPENCL selected=%s wrapper=%s\n", path, candidate.lookup ? "yes" : "no");
                 return;
             }
             failures.emplace_back(std::string(path) + (missing ? std::string(": missing ") + missing :
                 ": platform enumeration failed code=" + std::to_string(status) + " count=" + std::to_string(count)));
             retainedRejectedHandles.push_back(candidate.handle);
         }
-        for (const auto& failure : failures) {
-            fprintf(stderr, "KOKORO_OPENCL %.*s\n", 768, failure.c_str());
+        if (const char* diag = std::getenv("NNOPT_DIAGNOSTICS"); diag && diag[0] == '1') {
+            for (const auto& failure : failures) {
+                fprintf(stderr, "KOKORO_OPENCL %.*s\n", 768, failure.c_str());
+            }
         }
         fprintf(stderr, "KOKORO_OPENCL_FAILURE No usable OpenCL driver could be loaded.\n");
     });

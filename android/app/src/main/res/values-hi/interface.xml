@@ -17,7 +17,7 @@
   <string name="ready_body">छह भाषाओं की सभी 41 आवाज़ें इंस्टॉल हो गई हैं। अब आप SC Kokoro को Android के टेक्स्ट-टू-स्पीच इंजन के रूप में इस्तेमाल कर सकते हैं।</string>
   <string name="credits">श्रेय और लाइसेंस</string>
   <string name="reading_title">बिना रुकावट पढ़ना</string>
-  <string name="reading_body">लंबी सामग्री सुनने के लिए हम Speech Central सुझाते हैं। यह अगले अंश पहले से तैयार करता है ताकि पढ़ते समय रुकावटें कम हों।</string>
+  <string name="reading_body">लंबी सामग्री सुनने के लिए हम Speech Central सुझाते हैं। यह अगले अंश पहले से तैयार करता है ताकि पढ़ते समय रुकावटें कम हों।\n\nSC Kokoro के विकास का पूरा खर्च Speech Central की कमाई से चलता है। अगर SC Kokoro आपके लिए उपयोगी है, तो कृपया Speech Central का समर्थन करने पर विचार करें।</string>
   <string name="get_sc">Speech Central डाउनलोड करें</string>
   <string name="default_voice">डिफ़ॉल्ट आवाज़</string>
   <string name="choose_voice">आवाज़ चुनें</string>
@@ -45,7 +45,7 @@
   <string name="test_standard">मानक इंजन जाँचा जा रहा है…</string>
   <string name="test_service">Android सेवा जाँची जा रही है…</string>
   <string name="test_failed">आवाज़ की जाँच पूरी नहीं हुई</string>
-  <string name="test_retry_body">मॉडल इंस्टॉल हैं और दूसरे ऐप अब भी इन आवाज़ों का इस्तेमाल कर सकते हैं। दोबारा कोशिश करने से पहले प्लेबैक रोकें। अधिक जानकारी के लिए जाँच का विवरण कॉपी करें।</string>
+  <string name="test_retry_body">मॉडल इंस्टॉल हैं और दूसरे ऐप अब भी इन आवाज़ों का इस्तेमाल कर सकते हैं। दोबारा कोशिश करने से पहले प्लेबैक रोकें।</string>
   <string name="retry_test">डिवाइस की जाँच फिर करें</string>
   <string name="save_failed">जाँच का नतीजा सहेजा नहीं जा सका</string>
   <string name="save_retry">कृपया फिर कोशिश करें।</string>

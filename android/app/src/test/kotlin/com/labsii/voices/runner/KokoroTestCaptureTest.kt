@@ -1,4 +1,5 @@
 package com.labsii.voices.runner
+import com.labsii.voices.BuildConfig
 import org.junit.Assert.*
 import org.junit.Test
 class KokoroTestCaptureTest {
@@ -15,6 +16,14 @@ class KokoroTestCaptureTest {
         org.junit.Assert.assertTrue(c.generatorFailureBeforePcm)
     }
 
+    @Test fun compactSetupMarkerSurvivesWithoutLogging() {
+        val capture = KokoroTestCapture(KokoroWorkerMode.ANDROID_SERVICE)
+        capture.add("KOKORO_STAGE command=2 generator_begin")
+        capture.nativeFailure(2, 0, false)
+        assertTrue(capture.generatorFailureBeforePcm)
+        if (!BuildConfig.DEBUG) assertEquals("", capture.report())
+    }
+
     @Test fun unknownModeKeepsExistingRuntime() {
         assertEquals(KokoroWorkerMode.EXECUTABLE, KokoroWorkerMode.fromId(null))
         assertEquals(KokoroWorkerMode.EXECUTABLE, KokoroWorkerMode.fromId("invalid"))
@@ -27,10 +36,14 @@ class KokoroTestCaptureTest {
             assertNull(KokoroTestCapture.find("wrong"))
             assertSame(capture, KokoroTestCapture.find(capture.token))
             repeat(120) { capture.add("line$it") }
-            assertEquals(100, capture.report().lines().size)
-            assertTrue(capture.report().startsWith("line20\n"))
-            capture.add("x".repeat(10000))
-            assertEquals(2000, capture.report().lines().last().length)
+            if (BuildConfig.DEBUG) {
+                assertEquals(100, capture.report().lines().size)
+                assertTrue(capture.report().startsWith("line20\n"))
+                capture.add("x".repeat(10000))
+                assertEquals(2000, capture.report().lines().last().length)
+            } else {
+                assertEquals("", capture.report())
+            }
         } finally { KokoroTestCapture.end(capture) }
         assertNull(KokoroTestCapture.find(capture.token))
     }

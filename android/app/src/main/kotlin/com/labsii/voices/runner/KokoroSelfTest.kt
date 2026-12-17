@@ -46,7 +46,8 @@ internal object KokoroSelfTest {
         val output = File.createTempFile("kokoro-self-test-", ".wav", context.cacheDir)
         val tts = TextToSpeech(context.applicationContext, { initialized.complete(it) }, context.packageName)
         try {
-            withTimeout(150_000L.milliseconds) {
+            val timeout = 150_000L
+            withTimeout(timeout.milliseconds) {
                 if (initialized.await() != TextToSpeech.SUCCESS) throw IOException("Could not connect to the engine")
                 // Android can fall back to another engine. Require our exact voice.
                 val voice = tts.voices?.firstOrNull { it.name == voiceId && it.locale == KokoroVoices.all.first { spec -> spec.id == voiceId }.locale }
@@ -80,7 +81,8 @@ internal object KokoroSelfTest {
                         if (id == utteranceId) finished.completeExceptionally(Interrupted())
                     }
                 })
-                if (tts.synthesizeToFile(context.getString(sampleResFor(voice.locale)), Bundle().apply { putString(KokoroTestCapture.PARAM, capture.token) }, output, utteranceId) != TextToSpeech.SUCCESS)
+                val text = if (voiceId == "af_heart") HeartFixture.text else context.getString(sampleResFor(voice.locale))
+                if (tts.synthesizeToFile(text, Bundle().apply { putString(KokoroTestCapture.PARAM, capture.token) }, output, utteranceId) != TextToSpeech.SUCCESS)
                     throw IOException("Android rejected the compatibility test")
                 finished.await()
                 if (!capture.entered) throw IOException("The test was not handled by SC Kokoro")

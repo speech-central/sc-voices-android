@@ -28,7 +28,8 @@ object KokoroDeviceProbe {
                 .redirectErrorStream(true)
                 .apply {
                     environment()["LD_LIBRARY_PATH"] =
-                        "${context.applicationInfo.nativeLibraryDir}:/vendor/lib64:/system/lib64"
+                        if (android.os.Build.VERSION.SDK_INT >= 37) context.applicationInfo.nativeLibraryDir
+                        else "${context.applicationInfo.nativeLibraryDir}:/vendor/lib64:/system/lib64"
                 }
                 .start()
             // Drain while the probe runs, otherwise a verbose driver can fill

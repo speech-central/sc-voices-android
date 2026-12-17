@@ -24,6 +24,7 @@
 // Output: bert_dur [T, 768] storage_t. Validates against
 //   reference/layers/bert_output.bin
 
+#include "runtime_plan.h"
 #include "opencl_context.h"
 #include "weights.h"
 #include "debug_utils.h"
@@ -294,6 +295,7 @@ extern "C" int op_bert(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue
     int Nh1 = Hdim, Nff = FF;
     int THT = T*Hdim;
 
+    synthesis::graph.bert=true;
     for (int layer = 0; layer < 12; ++layer) {
         // ---- Attention ----
         // Q = hidden @ Wq^T + Bq
@@ -375,6 +377,7 @@ extern "C" int op_bert(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue
         prim_layernorm(cl_ctx, queue, ff2, fn_g, fn_b, hidden, T, Hdim, 1e-12f);
     }
 
+    synthesis::graph.bert=false;
     // Copy hidden -> out
     clEnqueueCopyBuffer(queue, hidden, out, 0, 0, sz_t*T*Hdim, 0, nullptr, nullptr);
 

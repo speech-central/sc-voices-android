@@ -21,6 +21,7 @@
 //   - generator's noise_convs and noise_res are zeroed out (their input "har" is zero).
 //   - All weight_norm parametrizations are reconstructed on first use and cached.
 
+#include "runtime_plan.h"
 #include "opencl_context.h"
 #include "weights.h"
 #include "debug_utils.h"
@@ -50,9 +51,10 @@ extern "C" int prim_layernorm(OpenCLContext&, cl_command_queue,
 extern "C" int op_decoder_host(OpenCLContext&, Weights&, cl_command_queue,
                                 cl_mem, cl_mem, cl_mem, cl_mem,
                                 int, int, std::vector<int16_t>&);
+class HarmonicJob;
 extern "C" int op_decoder_gpu_fp32(OpenCLContext&, Weights&, cl_command_queue,
                                     cl_mem, cl_mem, cl_mem, cl_mem,
-                                    int, int, std::vector<int16_t>&);
+                                    int, int, std::vector<int16_t>&, HarmonicJob&);
 
 // ─── Kernels ─────────────────────────────────────────────────────────────
 static cl_program g_dec_prog = nullptr;
@@ -1463,7 +1465,14 @@ static int conv1d_wn(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue q
         clSetKernelArg(g_k_im2col, 8, sizeof(int), &KC4);
         size_t gws_i[2] = {(size_t)L_out, (size_t)C_in};
         nnopt_enqueue_profiled(queue, g_k_im2col, 2, nullptr, gws_i, nullptr, 0, nullptr, nullptr);
+        // Only the first four decoder blocks use the measured layouts.
+        auto& graph=synthesis::graph;
+        graph.decoder = C_out==1024 && (prefix.rfind("decoder.module.encode.",0)==0 ||
+                                       prefix.rfind("decoder.module.decode.",0)==0);
+        if (graph.decoder)
+            graph.layer=synthesis::decoderLayer(graph.decoderIndex++,L_out,C_out,KC4,graph.frames);
         bool ok = pytorch_linear(queue, L_out, C_out, KC4, cols, W_gemm, out_tn);
+        graph.decoder=false;
         if (ok) {
             clSetKernelArg(g_k_transpose_tn, 0, sizeof(cl_mem), &out_tn);
             clSetKernelArg(g_k_transpose_tn, 1, sizeof(cl_mem), &out);
@@ -2218,7 +2227,7 @@ extern "C" int op_decoder(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
                           cl_mem N_pred,    // [T_frames]
                           cl_mem ref_s_dec, // [256] (full ref_s; we use first 128)
                           int T_frames,
-                          std::vector<int16_t>& out_pcm_int16) {
+                          std::vector<int16_t>& out_pcm_int16, HarmonicJob& source) {
     ClOwnedBuffers owned;
     auto alloc_rw = [&](OpenCLContext& ctx, size_t bytes) {
         return owned.own(::alloc_rw(ctx, bytes));
@@ -2401,7 +2410,7 @@ extern "C" int op_decoder(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
                 TTS_DEC_CANCEL_POINT();
                 nnopt_tts_stage("generator_begin");
                 int rc = op_decoder_gpu_fp32(cl_ctx, weights, queue, gx_e, F0_pred, N_pred, ref_s_dec,
-                                              gT_e, T_frames, out_pcm_int16);
+                                              gT_e, T_frames, out_pcm_int16, source);
                 nnopt_tts_stage("generator_end");
                 DEC_TICK("op_decoder_gpu_fp32 returned");
                 for (cl_mem m : {F0, N, asr_res, F0_up, N_up, F0N, x, x_enc}) if (m) owned.release(m);
@@ -2583,7 +2592,7 @@ extern "C" int op_decoder(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
     if (const char* fp32_gen = std::getenv("NNOPT_GPU_FP32_GENERATOR")) {
         if (fp32_gen[0] == '1') {
             int rc = op_decoder_gpu_fp32(cl_ctx, weights, queue, gx, F0_pred, N_pred, ref_s_dec,
-                                          gT, T_frames, out_pcm_int16);
+                                          gT, T_frames, out_pcm_int16, source);
             for (cl_mem m : {F0, N, asr_res, F0_up, N_up, F0N, x, x_enc, har}) {
                 if (m) owned.release(m);
             }

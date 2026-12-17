@@ -27,7 +27,6 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.progressindicator.LinearProgressIndicator
-import com.labsii.voices.runner.KokoroDeviceProbe
 import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.SpeechSample
 import com.labsii.voices.runner.KokoroSelfTest
@@ -81,7 +80,7 @@ class MainActivity : Activity() {
     private var testingDevice = false
     private var meteredPromptShown = false
     private var meteredDialog: Dialog? = null
-    private lateinit var diagnosticsButton: MaterialButton
+    private var diagnosticsButton: MaterialButton? = null
     private lateinit var alternativeEngineCard: MaterialCardView
     private var diagnosticText = ""
     private var generatorSetting = GeneratorSetting()
@@ -94,7 +93,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         manager = KokoroModelManager.get(applicationContext)
         settings = AppSettings(applicationContext)
-        setContentView(buildUi())
+        setSafeContent(buildUi())
         statusView.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         scope.launch {
             val saved = settings.snapshot()
@@ -206,8 +205,11 @@ class MainActivity : Activity() {
                 setOnClickListener { manager.retry() }
             }
             cardContent.addView(retryButton, matchParams(top = 20))
-            diagnosticsButton = diagnosticsButton().apply { visibility = View.GONE }
-            cardContent.addView(diagnosticsButton, matchParams(top = 12))
+            if (BuildConfig.DEBUG) {
+                val copy = diagnosticsButton().apply { visibility = View.GONE }
+                diagnosticsButton = copy
+                cardContent.addView(copy, matchParams(top = 12))
+            }
         })
         alternativeEngineCard = card { cardContent ->
             cardContent.addView(sectionTitle(getString(R.string.alternative_title)))
@@ -261,7 +263,7 @@ class MainActivity : Activity() {
         addView(compatibilityCard(), matchParams(top = 16))
         addView(backgroundReadingCard(), matchParams(top = 16))
         addView(speechCentralCard(), matchParams(top = 16))
-        addView(diagnosticsButton(), matchParams(top = 16))
+        if (BuildConfig.DEBUG) addView(diagnosticsButton(), matchParams(top = 16))
         addView(outlinedButton(getString(R.string.credits)).apply {
             setOnClickListener { startActivity(Intent(this@MainActivity, CreditsActivity::class.java)) }
         }, matchParams(top = 24))
@@ -397,7 +399,7 @@ class MainActivity : Activity() {
             val safe = capture.entered && capture.finished.isCompleted &&
                 failure !is KokoroSelfTest.Interrupted && failure !is TimeoutCancellationException
             val signature = capture.probe.signature()
-            val report = "Generator: ${profile.id}; real synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
+            val report = if (!BuildConfig.DEBUG) "" else "Generator: ${profile.id}; real synthesizeToFile: ${failure?.toString() ?: "PASS (non-silent PCM)"}\n" +
                 "Own service entered: ${capture.entered}; retired: ${capture.finished.isCompleted}; generator failure before PCM: ${capture.generatorFailureBeforePcm}; numerical failure before PCM: ${capture.nonFiniteBeforePcm}\n" +
                 "Fixture: ${signature ?: "unavailable"}; audioMs=${sample?.audioMs}; generationMs=${sample?.elapsedMs}\n" +
                 capture.report()
@@ -548,7 +550,7 @@ class MainActivity : Activity() {
             meteredDialog?.dismiss()
             meteredDialog = null
         }
-        diagnosticsButton.visibility = View.GONE
+        diagnosticsButton?.visibility = View.GONE
         alternativeEngineCard.visibility = View.GONE
         failedTestCompatibility.visibility = View.GONE
         when (state) {
@@ -618,11 +620,11 @@ class MainActivity : Activity() {
                             val last = result.trials.last()
                             KokoroRuntimeSelection.Attempt(mode, chosen != null, last.canContinue,
                                 chosen?.renderer ?: last.renderer,
-                                "Runtime: ${mode.id}; generator decision: ${result.reason}\n" +
+                                if (!BuildConfig.DEBUG) "" else "Runtime: ${mode.id}; generator decision: ${result.reason}\n" +
                                     result.trials.joinToString("\n") { it.report }, chosen?.sample, result)
                         }
                         val passed = attempts.lastOrNull { it.passed }
-                        diagnosticText = listOf(
+                        if (BuildConfig.DEBUG) diagnosticText = listOf(
                             "SC Kokoro ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             "Device: ${Build.MANUFACTURER} ${Build.MODEL}; Android ${Build.VERSION.RELEASE}",
                             "Build: ${Build.FINGERPRINT}",
@@ -638,7 +640,7 @@ class MainActivity : Activity() {
                                     getString(R.string.test_retry_body),
                                 ).joinToString("\n\n"),
                                 getString(R.string.retry_test)) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
-                            diagnosticsButton.visibility = View.VISIBLE
+                            diagnosticsButton?.visibility = View.VISIBLE
                             alternativeEngineCard.visibility = View.VISIBLE
                             failedTestCompatibility.visibility = View.VISIBLE
                             return
@@ -654,10 +656,10 @@ class MainActivity : Activity() {
                         selfTestPassed = true
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
-                        diagnosticText += "\nSelection could not be completed: $failure"
+                        if (BuildConfig.DEBUG) diagnosticText += "\nSelection could not be completed: $failure"
                         showDownloadAction(getString(R.string.save_failed), getString(R.string.save_retry),
                             getString(R.string.retry_test)) { scope.launch { renderState(KokoroModelManager.State.Ready) } }
-                        diagnosticsButton.visibility = View.VISIBLE
+                        diagnosticsButton?.visibility = View.VISIBLE
                         return
                     } finally {
                         testingDevice = false

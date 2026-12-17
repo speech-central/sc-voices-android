@@ -55,7 +55,7 @@ class KokoroSession internal constructor(
 
     constructor(context: Context, diagnosticsEnabled: Boolean = false) : this(
         context.applicationInfo.nativeLibraryDir, KokoroModelManager.runtimeDir(context),
-        diagnosticsEnabled = diagnosticsEnabled,
+        diagnosticsEnabled = diagnosticsEnabled && com.labsii.voices.BuildConfig.DEBUG,
         serviceProcessFactory = { KokoroServiceProcess.start(context.applicationContext, it) },
     )
     private class Startup(val request: Request) {
@@ -66,6 +66,9 @@ class KokoroSession internal constructor(
     private val startupExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "kokoro-startup").apply { isDaemon = true }
     }
+    // Avoid loading a vendor libc++ into the app on recent Android versions.
+    // Only the executable host changes LD_LIBRARY_PATH. The service uses Android's linker.
+    private var preferAppLibraries = android.os.Build.VERSION.SDK_INT >= 37
     private var pendingStartup: Startup? = null // protected by lock
     private val lock = Any()
     private var worker: Worker? = null
@@ -78,6 +81,7 @@ class KokoroSession internal constructor(
     class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?,
         internal var profile: GeneratorProfile, internal val deviceTest: Boolean,
     ) {
+        internal var optimizedReading = !deviceTest
         internal var measureFixture = false
         internal var emittedPcm = false
         internal var retried = false
@@ -127,6 +131,7 @@ class KokoroSession internal constructor(
     private class Worker(val process: Process, val voice: String) {
         @Volatile var evidence: ((String) -> Unit)? = null
         val renderer = AtomicReference<String?>(null)
+        @Volatile var openClLoadFailed = false
         val ready = CompletableDeferred<Unit>()
         // Only protocol events enter here. Bounded trySend lost terminal markers.
         val events = Channel<KokoroProtocol.Event>(Channel.UNLIMITED)
@@ -262,13 +267,14 @@ class KokoroSession internal constructor(
 
     private suspend fun startWorker(
         attempt: Startup, voicePackPath: String, phonemizerVoice: String, priority: GpuPriority,
+        appOnly: Boolean = preferAppLibraries, retryPath: Boolean = true,
     ) {
         val request = attempt.request
         fun aborted() = request.cancelled.get() || attempt.finished.get()
         if (aborted()) return
         startupStage(attempt, "voice_files")
         // A repaired file must not reuse a worker holding the old contents.
-        val voiceKey = "${request.mode.id}|${request.profile.id}|${request.deviceTest}|${request.measureFixture}|$voicePackPath|$phonemizerVoice|" +
+        val voiceKey = "${request.mode.id}|${request.profile.id}|${request.deviceTest}|${request.measureFixture}|${request.optimizedReading}|$voicePackPath|$phonemizerVoice|" +
             "${File(cwd, voicePackPath).lastModified()}|" +
             "${File(cwd, "weights/model.fp16.bin").lastModified()}|${priority.setting}"
         val previous = synchronized(lock) {
@@ -311,31 +317,40 @@ class KokoroSession internal constructor(
         }
         if (aborted()) return
         require(cwd.isDirectory) { "Kokoro runtime is not installed: $cwd" }
-        val binary = File(nativeLibDir, if (request.mode == KokoroWorkerMode.ANDROID_SERVICE) "libkokoro_service.so" else "libkokoro.so")
+        val suffix = if (request.mode == KokoroWorkerMode.ANDROID_SERVICE) "_service" else ""
+        val binary = File(nativeLibDir, "libkokoro$suffix.so")
         require(binary.isFile) { "Kokoro native runtime is not packaged: $binary" }
         val builder = ProcessBuilder(
             binary.absolutePath, "--serve-stream", "--voice", phonemizerVoice,
             "--voicepack", voicePackPath,
         ).directory(cwd)
         builder.environment().apply {
-            put("LD_LIBRARY_PATH", "$nativeLibDir:/vendor/lib64:/system/lib64")
+            put("LD_LIBRARY_PATH", if (appOnly) nativeLibDir else "$nativeLibDir:/vendor/lib64:/system/lib64")
             put("NNOPT_GPU_FP32_GENERATOR", "1")
             put("NNOPT_GENERATOR_PROFILE", request.profile.id)
-            put("NNOPT_GENERATOR_PROBE", if (request.deviceTest && request.measureFixture) "heart1" else "off")
+            put("NNOPT_OPTIMIZE", if (request.optimizedReading && !request.deviceTest) "1" else "0")
+            put("NNOPT_GENERATOR_PROBE", when {
+                request.deviceTest && request.measureFixture -> "heart1"
+                request.deviceTest -> "setup"
+                else -> "off"
+            })
             put("NNOPT_PRE_ALLOC_WEIGHTS", "1")
             put("NNOPT_VERIFY_WEIGHTS", "0")
             put("NNOPT_QCOM_PRIORITY", priority.setting)
             // Whole-graph replay cannot observe cancellation between blocks.
             put("NNOPT_RECORD", "0")
             put("NNOPT_COOPERATIVE", "1")
-            if (diagnosticsEnabled || request.evidence != null) put("NNOPT_DIAGNOSTICS", "1")
+            if (diagnosticsEnabled) put("NNOPT_DIAGNOSTICS", "1")
+            else remove("NNOPT_DIAGNOSTICS")
         }
         if (aborted()) return
         startupStage(attempt, "process_create")
         request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} launch=true")
         val factory = if (request.mode == KokoroWorkerMode.ANDROID_SERVICE)
             serviceProcessFactory ?: throw IOException("Android service factory is unavailable") else processFactory
-        val started = Worker(factory(builder), voiceKey).also { it.evidence = request.evidence }
+        val started = Worker(factory(builder), voiceKey).also {
+            it.evidence = request.evidence
+        }
         val accepted = synchronized(lock) {
             // Track even a late launch, so a replacement cannot overlap it.
             worker = started
@@ -352,8 +367,15 @@ class KokoroSession internal constructor(
             started.ready.await()
         } catch (t: Throwable) {
             retire(started, "startup failed")
+            if (retryPath && started.openClLoadFailed && request.mode == KokoroWorkerMode.EXECUTABLE &&
+                t is IOException && !aborted()) {
+                // Reuse the original startup deadline and previous-process exit check.
+                startWorker(attempt, voicePackPath, phonemizerVoice, priority, !appOnly, false)
+                return
+            }
             throw t
         }
+        if (request.mode == KokoroWorkerMode.EXECUTABLE) preferAppLibraries = appOnly
         startupStage(attempt, "ready")
         if (diagnosticsEnabled) Log.i(TAG, "Kokoro ready: protocol=3 priority=${priority.setting}")
     }
@@ -372,10 +394,12 @@ class KokoroSession internal constructor(
                 onAudio(it)
             }
         } catch (failure: IOException) {
-            if (request.deviceTest || request.cancelled.get() || request.retried || delivered) throw failure
+            if (request.deviceTest || request.cancelled.get() || request.retried || delivered || request.emittedPcm) throw failure
             val numerical = failure is NonFiniteGeneratorException && failure.samples == 0 &&
                 request.profile == GeneratorProfile.STANDARD
-            if ((numerical && request.emittedPcm) || (!numerical && failure !is InferenceDeadlineException)) throw failure
+            val readingRetry = request.optimizedReading && failure is NativeCommandFailure && failure.samples == 0
+            if (!numerical && failure !is InferenceDeadlineException && !readingRetry) throw failure
+            request.optimizedReading = false
             request.retried = true
             if (numerical) request.profile = GeneratorProfile.COMPATIBLE
             Log.w(TAG, "KOKORO_RETRY cause=${failure.javaClass.simpleName} profile=${request.profile.id}")
@@ -549,6 +573,8 @@ class KokoroSession internal constructor(
             try {
                 target.process.errorStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     for (line in lines) {
+                        if (line.startsWith("KOKORO_OPENCL_FAILURE")) target.openClLoadFailed = true
+                        if (diagnosticsEnabled && line.startsWith("KOKORO_PLAN ")) Log.i(TAG, line)
                         if (line.startsWith("KOKORO_DEVICE ")) target.renderer.set(line)
                         if (line.startsWith("[engine]") || line.startsWith("ready.") ||
                             line.startsWith("KOKORO_OPENCL") || line.startsWith("KOKORO_HOST") ||

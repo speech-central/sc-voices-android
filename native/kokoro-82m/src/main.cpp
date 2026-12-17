@@ -36,6 +36,7 @@
 //                const std::vector<int32_t>& generated_ids) const;
 //   };
 
+#include "runtime_plan.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -82,6 +83,7 @@ extern "C" size_t nnopt_gen_scratch_retained_bytes();
 #include "cancellation.h"
 #include "stream_commands.h"
 #include "tts_gpu_guard.h"
+#include "native_pitch.h"
 #include "startup_diagnostics.h"
 
 // Read prompt input ids from a binary file (int32 little-endian) when the
@@ -185,7 +187,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    fprintf(stderr, "[engine] kokoro build: 0.6.44 protocol=3\n");
+    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -314,14 +316,14 @@ int main(int argc, char** argv) {
         bool pre_alloc = !env || env[0] != '0';
         if (pre_alloc) {
             startup_marker("weights_gpu_begin");
-            std::fprintf(stderr, "[engine] GPU weight preallocation begin\n");
+            if (nnopt_tts_stage_diagnostics()) std::fprintf(stderr, "[engine] GPU weight preallocation begin\n");
             std::fflush(stderr);
             if (!weights.pre_allocate_all()) {
                 NNOPT_ERROR("GPU weight preallocation failed; insufficient device memory");
                 return 6;
             }
             startup_marker("weights_gpu_end");
-            std::fprintf(stderr, "[engine] GPU weight preallocation end\n");
+            if (nnopt_tts_stage_diagnostics()) std::fprintf(stderr, "[engine] GPU weight preallocation end\n");
             std::fflush(stderr);
         }
     }
@@ -483,7 +485,7 @@ int main(int argc, char** argv) {
     // A blank line or EOF exits the REPL cleanly.
     if (serve_stream_mode) {
 #ifdef NNOPT_TTS_STREAMING
-        // Debug builds and the setup speech test only. Keep ordinary reading
+        // Debug timings only. Keep ordinary reading
         // free of clocks and emit one private protocol record per SAY.
         const bool diagnostics = [] {
             const char* value = std::getenv("NNOPT_DIAGNOSTICS");
@@ -503,8 +505,31 @@ int main(int argc, char** argv) {
 
         startup_marker("phonemizer_end", voice.c_str());
 
-        // Protocol v3 pairs every audio/terminal frame with a command ID.
-        std::fprintf(stderr, "ready. protocol=3 build=0.6.44\n");
+        // Probe the reference implementation to keep the setup signatures
+        // comparable across upgrades. A worker never switches routes mid-book.
+        const char* profile=std::getenv("NNOPT_GENERATOR_PROFILE");
+        const char* probe=std::getenv("NNOPT_GENERATOR_PROBE");
+        const char* record=std::getenv("NNOPT_RECORD");
+        const char* optimize=std::getenv("NNOPT_OPTIMIZE");
+        const bool reading=optimize && !std::strcmp(optimize,"1");
+        size_t count=0;
+        std::string ext;
+        const auto device=cl_ctx.device();
+        if (clGetDeviceInfo(device,CL_DEVICE_EXTENSIONS,0,nullptr,&count)==CL_SUCCESS &&
+            count && count<1024*1024) {
+            ext.resize(count);
+            if (clGetDeviceInfo(device,CL_DEVICE_EXTENSIONS,count,ext.data(),nullptr)!=CL_SUCCESS)
+                ext.clear();
+        }
+        synthesis::plan=synthesis::select(cl_ctx.device_name(),ext,
+            profile && !std::strcmp(profile,"precise"),
+            reading && !ext.empty() && record && !std::strcmp(record,"0") && probe && !std::strcmp(probe,"off"));
+        if (diagnostics) {
+            const auto p=synthesis::plan;
+            std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
+                p.precise() ? "precise" : p.texture() ? "texture" : "reference");
+        }
+        std::fprintf(stderr, "ready. protocol=3 build=1.0\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;
@@ -584,6 +609,11 @@ int main(int argc, char** argv) {
                     nnopt_tts_stage("graph_begin tokens=%zu scratch=%zu",
                                     ids.size(), nnopt_gen_scratch_retained_bytes());
                 }
+                // A request may split into several graphs and retry a smaller
+                // graph. Pitch and decoder numbering belong to one attempt.
+                synthesis::graph = {};
+                synthesis::graph.trace = diagnostics;
+                synthesis::graph.pitch = reading ? std::clamp(command.pitch,.76f,1.24f) : 1.f;
                 try { rc = model.forward_graph(ids, style, pcm, command.model_rate); }
                 catch (const std::exception& error) {
                     record_inference();
@@ -618,6 +648,11 @@ int main(int argc, char** argv) {
                 }
                 record_inference();
                 if (diagnostics) {
+                    const auto& dispatch=synthesis::graph;
+                    nnopt_tts_stage("dispatch bert=%d decoder=%d int8Matrices=%d dotConvs=%d rolling=%d "
+                                    "packed=%d tuned=%d workspaces=%d nativePitch=%d",
+                        dispatch.bertTiles,dispatch.decoderTiles,dispatch.dotMatrices,dispatch.dotConvs,
+                        dispatch.rolling,dispatch.packs,dispatch.tuned,dispatch.workspaces,int(dispatch.shifted));
                     nnopt_tts_stage("graph_end rc=%d scratch=%zu", rc, nnopt_gen_scratch_retained_bytes());
                 }
                 if (rc == -2 || nnopt_tts_cancelled()) { cancelled = true; break; }
@@ -636,19 +671,26 @@ int main(int argc, char** argv) {
                     finish("ERROR");
                     return 7;
                 }
-                if (command.pitch != 1.f || command.time_ratio != 1.0) {
-                    nnopt_tts_stage("audio_adjust_begin pitch=%.4f timeRatio=%.4f", command.pitch, command.time_ratio);
+                // Shift only the residual after successful native F0 scaling.
+                // If F0 could not be launched, apply the entire shift once.
+                const float wavePitch = synthesis::graph.shifted
+                    ? command.pitch / synthesis::graph.pitch : command.pitch;
+                if (wavePitch != 1.f || command.time_ratio != 1.0) {
+                    nnopt_tts_stage("audio_adjust_begin pitch=%.4f timeRatio=%.4f", wavePitch, command.time_ratio);
                     const auto pitch_start = diagnostics ? Clock::now() : Clock::time_point{};
                     try {
-                        if (!nnopt_tts::adjust_audio(pcm, command.pitch, command.time_ratio, nnopt_tts_cancelled)) {
+                        if (!nnopt_tts::adjust_audio(pcm, wavePitch, command.time_ratio, nnopt_tts_cancelled)) {
                             cancelled = true; break;
                         }
                     } catch (const std::exception& error) {
                         NNOPT_ERROR_FMT("Audio adjustment failed: %s", error.what());
                         finish("ERROR"); return 7;
                     }
-                    if (diagnostics) nnopt_tts_stage("audio_adjust_end samples=%zu elapsedMs=%lld",
-                        pcm.size(), (long long)(nanos_since(pitch_start) / 1000000));
+                    if (diagnostics) {
+                        const long long us = nanos_since(pitch_start) / 1000;
+                        nnopt_tts_stage("audio_adjust_end samples=%zu elapsedMs=%lld elapsedUs=%lld pitchOn=%d tempoOn=%d",
+                            pcm.size(), us / 1000, us, int(wavePitch != 1.f), int(command.time_ratio != 1.0));
+                    }
                 }
                 if (nnopt_tts_cancelled()) { cancelled = true; break; }
                 nnopt_tts_stage("pcm_write_begin samples=%zu", pcm.size());

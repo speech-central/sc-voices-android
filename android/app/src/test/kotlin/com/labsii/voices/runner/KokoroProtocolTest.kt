@@ -21,14 +21,17 @@ class KokoroProtocolTest {
         assertEquals(2f, KokoroRate.model(3.5f), 0f)
         assertEquals(1.5f, KokoroRate.model(1.5f), 0f)
     }
-    @Test fun pitchNeutralBandAndDecimals() {
-        for (pitch in listOf(0.98f, 1f, 1.02f, Float.NaN, Float.POSITIVE_INFINITY, 0f, -1f)) {
+    @Test fun hybridPitchPreservesSmallStepsAndCapsExtremes() {
+        for (pitch in listOf(1f, Float.NaN, Float.POSITIVE_INFINITY, 0f, -1f)) {
             assertEquals("SAY 1 1.000 1.0 Hello", KokoroProtocol.say(1, 1f, "Hello", pitch))
+        }
+        for (pitch in listOf(0.98f, 0.99f, 1.01f, 1.02f, 1.48f)) {
+            assertEquals("SAY 1 1.000 $pitch Hello", KokoroProtocol.say(1, 1f, "Hello", pitch))
         }
         assertEquals("SAY 1 1.000 1.02001 Hello", KokoroProtocol.say(1, 1f, "Hello", 1.02001f))
         assertEquals("SAY 1 1.000 0.97999 Hello", KokoroProtocol.say(1, 1f, "Hello", 0.97999f))
-        assertEquals("SAY 1 1.000 0.76 Hello", KokoroProtocol.say(1, 1f, "Hello", 0.1f))
-        assertEquals("SAY 1 1.000 1.24 Hello", KokoroProtocol.say(1, 1f, "Hello", 4f))
+        assertEquals("SAY 1 1.000 0.6 Hello", KokoroProtocol.say(1, 1f, "Hello", 0.1f))
+        assertEquals("SAY 1 1.000 1.5 Hello", KokoroProtocol.say(1, 1f, "Hello", 4f))
     }
     @Test fun strictFraming() {
         assertEquals(7L, KokoroProtocol.audioHeader("KOKORO_PCM_BEGIN 7 240 24000").id)

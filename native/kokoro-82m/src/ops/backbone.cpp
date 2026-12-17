@@ -11,6 +11,7 @@
 //   8.  asr       = gather_NCL(t_en, indices)          [512, T_frames]
 //   9.  audio     = decoder(asr, F0, N, ref_s[:, :128])  -> PCM int16
 
+#include "runtime_plan.h"
 #include "opencl_context.h"
 #include "weights.h"
 #include "debug_utils.h"
@@ -23,6 +24,8 @@
 #include "cancellation.h"
 #include "cl_owned.h"
 #include "tts_gpu_guard.h"
+#include "harmonic_job.h"
+#include "native_pitch.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -59,7 +62,7 @@ extern "C" int op_alignment_gather_NCL(OpenCLContext&, cl_command_queue,
                                        int T_chars, int T_frames, int C);
 extern "C" int op_decoder(OpenCLContext&, Weights&, cl_command_queue,
                           cl_mem asr, cl_mem F0_pred, cl_mem N_pred, cl_mem ref_s_dec,
-                          int T_frames, std::vector<int16_t>& out_pcm_int16);
+                          int T_frames, std::vector<int16_t>& out_pcm_int16, HarmonicJob& source);
 
 static cl_mem alloc_rw(OpenCLContext& cl_ctx, size_t bytes) {
     cl_int err = CL_SUCCESS;
@@ -210,6 +213,7 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
     nnopt_tts_stage("alignment_begin frames=%lld", (long long)total_frames);
     std::vector<int> indices;
     int T_frames = op_alignment_make_indices(pred_dur, indices);
+    synthesis::graph.frames = T_frames;
     if (T_frames <= 0) { NNOPT_ERROR("backbone: empty alignment"); return -1; }
     cl_int err = CL_SUCCESS;
     cl_mem indices_dev = owned.own(clCreateBuffer(cl_ctx.context(),
@@ -231,6 +235,11 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
     cl_mem N_out  = alloc_rw(cl_ctx, sz_t * T_frames * 2);
     nnopt_tts_stage("f0n_begin");
     if (op_predictor_F0N(cl_ctx, weights, queue, en640, ref_s_dev, F0_out, N_out, T_frames) != 0) return -1;
+    if (native_pitch::eligible(synthesis::graph.pitch)) {
+        static thread_local native_pitch::Kernel pitch;
+        synthesis::graph.shifted = native_pitch::apply(queue, pitch.get(cl_ctx), F0_out,
+            size_t(T_frames)*2, synthesis::graph.pitch);
+    }
     nnopt_tts_stage("f0n_end");
     owned.release(en640);
 
@@ -240,6 +249,11 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
         return -2;
     }
 
+    HarmonicJob source;
+    if (synthesis::plan.optimized() && source.prepare(queue, F0_out, weights, T_frames * 2, true)) {
+        NNOPT_ERROR("Early harmonic preparation failed");
+        return -1;
+    }
     nnopt_tts_stage("text_encoder_alloc_begin");
     cl_mem t_en = alloc_rw(cl_ctx, sz_t * T * Hmodel);
     nnopt_tts_stage("text_encoder_begin");
@@ -264,7 +278,7 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
     cl_mem ref_s_dec = ref_s_dev;
     nnopt_tts_stage("decoder_begin frames=%d", T_frames);
     int rc = op_decoder(cl_ctx, weights, queue, asr, F0_out, N_out, ref_s_dec,
-                        T_frames, out_pcm_int16);
+                        T_frames, out_pcm_int16, source);
     nnopt_tts_stage("decoder_end rc=%d", rc);
     NONG_TICK("op_decoder_total");
 

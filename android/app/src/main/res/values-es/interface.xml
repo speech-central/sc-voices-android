@@ -17,7 +17,7 @@
   <string name="ready_body">Ya están instaladas las 41 voces en seis idiomas. Puedes usar SC Kokoro como motor de voz de Android.</string>
   <string name="credits">Créditos y licencias</string>
   <string name="reading_title">Lectura más fluida</string>
-  <string name="reading_body">Para lecturas largas recomendamos Speech Central. Prepara los siguientes pasajes para reducir las pausas.</string>
+  <string name="reading_body">Para lecturas largas recomendamos Speech Central. Prepara los siguientes pasajes para reducir las pausas.\n\nEl desarrollo de SC Kokoro se financia exclusivamente con los ingresos de Speech Central. Si SC Kokoro te resulta útil, considera apoyar a Speech Central.</string>
   <string name="get_sc">Descargar Speech Central</string>
   <string name="default_voice">Voz predeterminada</string>
   <string name="choose_voice">Elegir voz</string>
@@ -45,7 +45,7 @@
   <string name="test_standard">Probando el motor estándar…</string>
   <string name="test_service">Probando el servicio de Android…</string>
   <string name="test_failed">No se completó la prueba de voz</string>
-  <string name="test_retry_body">Los modelos están instalados y las voces siguen disponibles para otras aplicaciones. Detén la reproducción antes de reintentar. Puedes copiar el diagnóstico para ver los detalles.</string>
+  <string name="test_retry_body">Los modelos están instalados y las voces siguen disponibles para otras aplicaciones. Detén la reproducción antes de reintentar.</string>
   <string name="retry_test">Repetir la prueba</string>
   <string name="save_failed">No se pudo guardar el resultado</string>
   <string name="save_retry">Inténtalo de nuevo.</string>

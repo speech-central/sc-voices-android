@@ -8,7 +8,7 @@
 namespace nnopt_tts {
 bool adjust_audio(std::vector<int16_t>& pcm, float pitch, double time_ratio, bool (*cancelled)()) {
     if ((pitch == 1.f && time_ratio == 1.0) || pcm.empty()) return !cancelled();
-    if (!std::isfinite(pitch) || pitch < 0.76f || pitch > 1.24f || pcm.size() > 1440000 ||
+    if (!std::isfinite(pitch) || pitch < 0.60f || pitch > 1.50f || pcm.size() > 1440000 ||
         !std::isfinite(time_ratio) || time_ratio < 1.0 / 3.0 || time_ratio > 1.0)
         throw std::invalid_argument("Unsafe audio adjustment request");
     if (cancelled()) return false;

@@ -162,6 +162,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
     }
 
+    @Synchronized
     private fun extractBundledRuntimeFiles() {
         root.mkdirs()
         if (bundledRuntimeReady(context)) return
@@ -345,7 +346,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         private const val ASSET_ROOT = "kokoro"
         private const val VOICE_DIRECTORY = "assets/voices/"
         private const val RUNTIME_MARKER = ".bundled_runtime_v1"
-        private const val RUNTIME_VERSION = "0.6.44-protocol3"
+        private const val RUNTIME_VERSION = "1.0-protocol3"
         private const val BUFFER_BYTES = 256 * 1024
         private const val PROGRESS_STEP_BYTES = 1024 * 1024
         private const val MIN_FREE_SPACE_BYTES = 32L * 1024L * 1024L
@@ -422,6 +423,20 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
 
         fun runtimeDir(context: Context): File = File(context.filesDir, "kokoro")
+
+        // Android can bind directly after an APK update, before either activity runs.
+        // Refresh only the small APK assets. Never download or hash weights on discovery.
+        internal fun refreshForDiscovery(context: Context) {
+            if (bundledRuntimeReady(context)) return
+            val model = BASE_DOWNLOADS.first()
+            if (!VerifiedFile.isVerified(File(runtimeDir(context), model.localPath),
+                    model.sizeBytes, model.sha256)) return
+            try {
+                get(context).extractBundledRuntimeFiles()
+            } catch (e: Exception) {
+                Log.e(TAG, "Bundled runtime refresh failed. Open SC Kokoro to finish setup.", e)
+            }
+        }
 
         fun isRuntimeReady(context: Context): Boolean {
             val root = runtimeDir(context)

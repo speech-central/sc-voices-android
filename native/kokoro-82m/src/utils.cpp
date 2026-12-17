@@ -1,4 +1,5 @@
 #include "utils.h"
+#include "matrix_dispatch.h"
 #include "debug_utils.h"   // NNOPT_ERROR_FMT — used by element_add / pytorch_linear / etc.
 #include "profiler.h"      // KernelProfiler::event_for — dormant unless NNOPT_PROFILE=1.
 #include "opencl_context.h" // nnopt_build_program_cached — skinny-GEMM program
@@ -731,7 +732,10 @@ static bool nnopt_skinny_linear(cl_command_queue queue, int M, int N, int K,
             size_t m_tiles = (size_t)((M + 3) / 4);
             size_t gws[2] = {n_tiles * (size_t)sk_lanes, m_tiles};
             size_t lws[2] = {(size_t)sk_lanes, 1};
-            return nnopt_enqueue_profiled(queue, kern_m4_tex, 2, nullptr, gws, lws, 0, nullptr, nullptr) == CL_SUCCESS;
+#ifdef NNOPT_USE_FP16
+            if (synthesis::tile(queue,synthesis::Texture,M,N,K,x,wimg,out)) return true;
+#endif
+        return nnopt_enqueue_profiled(queue, kern_m4_tex, 2, nullptr, gws, lws, 0, nullptr, nullptr) == CL_SUCCESS;
         }
         clSetKernelArg(kern_m4, 0, sizeof(cl_mem), &x);
         clSetKernelArg(kern_m4, 1, sizeof(cl_mem), &W);
@@ -923,14 +927,22 @@ static bool nnopt_skinny_linear_i8(cl_command_queue queue, int M, int N, int K,
         if (extension_size == 0 ||
             clGetDeviceInfo(dev, CL_DEVICE_EXTENSIONS, extension_size,
                             extensions.data(), nullptr) != CL_SUCCESS ||
-            extensions.find("cl_qcom_dot_product8") == std::string::npos) {
+            (!synthesis::plan.khr && extensions.find("cl_qcom_dot_product8") == std::string::npos)) {
             i8_unavailable = true;
             return false;
         }
         std::string opts = "-cl-fast-relaxed-math -DNNOPT_USE_FP16";
         if (sk_lanes != 64) opts += " -DSK_LANES=" + std::to_string(sk_lanes);
         cl_int err = CL_SUCCESS;
-        prog = nnopt_build_program_cached(ctx, dev, k_skinny_i8_src, opts.c_str(), "skinny_gemm_i8", &err);
+        if (synthesis::plan.khr) {
+            // Some drivers advertise both extensions yet reject QCOM for
+            // this program. Compile the packed KHR signed/unsigned variant first.
+            const auto src=synthesis::packedKhr(k_skinny_i8_src);
+            opts+=" -cl-std=CL3.0";
+            if (!src.empty()) prog=nnopt_build_program_cached(ctx,dev,src.c_str(),opts.c_str(),"skinny_gemm_khr",&err);
+        } else {
+            prog=nnopt_build_program_cached(ctx,dev,k_skinny_i8_src,opts.c_str(),"skinny_gemm_i8",&err);
+        }
         if (!prog) {
             i8_unavailable = true;
             return false;
@@ -985,7 +997,8 @@ static bool nnopt_skinny_linear_i8(cl_command_queue queue, int M, int N, int K,
     clSetKernelArg(k_aq, 4, sizeof(int), &K);
     clSetKernelArg(k_aq, 5, sizeof(int), &KQ);
     size_t gws_aq = (size_t)M * 64, lws_aq = 64;
-    bool ok = nnopt_enqueue_profiled(queue, k_aq, 1, nullptr, &gws_aq, &lws_aq, 0, nullptr, nullptr) == CL_SUCCESS;
+    cl_event* aqEvent=nullptr;
+    bool ok = nnopt_enqueue_profiled(queue, k_aq, 1, nullptr, &gws_aq, &lws_aq, 0, nullptr, aqEvent) == CL_SUCCESS;
     if (ok) {
         clSetKernelArg(k_gemm, 0, sizeof(cl_mem), &xq);
         clSetKernelArg(k_gemm, 1, sizeof(cl_mem), &wit->second.wq);
@@ -1001,7 +1014,9 @@ static bool nnopt_skinny_linear_i8(cl_command_queue queue, int M, int N, int K,
         size_t m_tiles = (size_t)((M + 3) / 4);
         size_t gws[2] = { n_tiles * (size_t)sk_lanes, m_tiles };
         size_t lws[2] = { (size_t)sk_lanes, 1 };
-        ok = nnopt_enqueue_profiled(queue, k_gemm, 2, nullptr, gws, lws, 0, nullptr, nullptr) == CL_SUCCESS;
+        ok = synthesis::tile(queue,synthesis::Dot,M,N,K,xq,wit->second.wq,out,
+                              sx,wit->second.sw,wit->second.wsum) ||
+            nnopt_enqueue_profiled(queue,k_gemm,2,nullptr,gws,lws,0,nullptr,nullptr)==CL_SUCCESS;
     }
     clReleaseMemObject(xq);
     clReleaseMemObject(sx);
@@ -1050,7 +1065,8 @@ bool pytorch_linear(cl_command_queue queue,
             const char* e = std::getenv("NNOPT_DOT8_GEMM");
             dot8_gemm = (e && e[0] == '0') ? 0 : 1;
         }
-        if (dot8_gemm && M <= max_m && M >= 8 && N >= 8 && K >= 64 && (K % 4) == 0 &&
+        if (dot8_gemm && (!synthesis::plan.optimized() || synthesis::plan.khr) &&
+            M <= max_m && M >= 8 && N >= 8 && K >= 64 && (K % 4) == 0 &&
             nnopt_skinny_linear_i8(queue, M, N, K, x, W, out)) {
             // NNOPT_DOT8_GEMM_VERIFY=1: recompute fp16 + print per-shape cos.
             static int v8 = -1;

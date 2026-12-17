@@ -24,6 +24,8 @@ internal data class InstalledKokoroVoice(
 
 /** Synchronous catalog used by Android's Binder voice-discovery callbacks. */
 internal class InstalledKokoroVoiceCatalog(private val context: Context) {
+    init { KokoroModelManager.refreshForDiscovery(context) }
+
     fun installed(): List<InstalledKokoroVoice> =
         if (KokoroModelManager.isRuntimeReady(context)) {
             val ready = KokoroVoices.all.map { it.locale.language }.distinct().filter { KokoroModelManager.hasPronunciation(context,it) }

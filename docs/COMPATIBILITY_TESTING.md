@@ -27,7 +27,7 @@ discovery and fallbacks; host tests do not establish support for a GPU/driver.
 After files are installed, every GPU receives a silent file-synthesis test at
 rate 1.0 and pitch 1.0. A failed preliminary probe must still allow that test.
 Successful tests are cached per app installation/update and Android build.
-Failure leaves Retry device test, Copy diagnostics and the optional ToBe SAID
+Failure leaves Retry device test and the optional ToBe SAID
 recommendation available. The recommendation must appear only after synthesis
 testing fails, never for download/network errors. Check that installed voices
 can still be enumerated and requested by a separate TTS app.
@@ -45,8 +45,8 @@ On a Galaxy S24 Exynos running Android 16, confirm that a generic
 then completes real synthesis on the Xclipse 940. Library selection alone is
 not sufficient acceptance.
 
-Copy diagnostics after a failure. They include the app/Android version, device,
-renderer, probe exit status and a bounded driver-log tail. They are copied
+In debug builds, copy diagnostics after a failure. They include the app/Android version, device,
+renderer and a bounded setup report. They are copied
 locally; the app does not upload them automatically. `KOKORO_OPENCL selected=`
 identifies the selected library. Native code tries another library for missing
 core symbols or failed platform enumeration; it does not promise to recover

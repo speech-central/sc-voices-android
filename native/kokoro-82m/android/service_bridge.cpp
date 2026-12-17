@@ -36,7 +36,6 @@ Java_com_labsii_voices_runner_KokoroInferenceService_nativeRun(
     if (input <= 2 || output <= 2 || errors <= 2) return 70;
     if (dup2(errors, STDERR_FILENO) < 0 || dup2(input, STDIN_FILENO) < 0 || dup2(output, STDOUT_FILENO) < 0) return 70;
     setvbuf(stderr, nullptr, _IONBF, 0);
-    fprintf(stderr, "KOKORO_HOST mode=android_service pid=%d environment=android_default\n", getpid());
     try {
         const auto dir = text(env, directory);
         if (chdir(dir.c_str()) != 0) throw std::runtime_error("Runtime directory is unavailable");
@@ -46,6 +45,9 @@ Java_com_labsii_voices_runner_KokoroInferenceService_nativeRun(
                 throw std::runtime_error("Invalid runtime environment key");
             if (setenv(setting.substr(0, split).c_str(), setting.substr(split + 1).c_str(), 1) != 0)
                 throw std::runtime_error("Could not set runtime option");
+        }
+        if (const char* diag = std::getenv("NNOPT_DIAGNOSTICS"); diag && diag[0] == '1') {
+            fprintf(stderr, "KOKORO_HOST mode=android_service pid=%d environment=android_default\n", getpid());
         }
         auto args = strings(env, arguments);
         args.insert(args.begin(), "kokoro_service");

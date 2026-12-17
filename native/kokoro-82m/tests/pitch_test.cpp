@@ -21,7 +21,7 @@ static double frequency(const std::vector<int16_t>& pcm) {
 }
 int main() {
     using namespace nnopt_tts;
-    for (float p : {0.98f, 0.999999f, 1.f, 1.00001f, 1.02f,
+    for (float p : {1.f,
                     std::numeric_limits<float>::quiet_NaN(), -1.f, 0.f}) {
         auto pcm = tone(48000), original = pcm;
         const auto* data = pcm.data();
@@ -29,11 +29,11 @@ int main() {
         assert(adjust_audio(pcm, effective_pitch(p), 1.0, cancelled));
         assert(pcm == original && pcm.data() == data);
     }
-    assert(effective_pitch(0.5f) == 0.76f && effective_pitch(2.f) == 1.24f);
+    assert(effective_pitch(0.5f) == 0.60f && effective_pitch(2.f) == 1.50f);
     assert(effective_pitch(1.02001f) == 1.02001f);
     assert(effective_pitch(0.97999f) == 0.97999f);
     const auto started = std::chrono::steady_clock::now();
-    for (float p : {0.76f, 0.9f, 0.979f, 1.021f, 1.1f, 1.24f}) {
+    for (float p : {0.60f, 0.76f, 0.9f, 0.979f, 1.021f, 1.1f, 1.24f, 1.50f}) {
         auto pcm = tone(48000);
         assert(adjust_audio(pcm, p, 1.0, cancelled));
         assert(pcm.size() == 48000);

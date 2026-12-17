@@ -35,7 +35,7 @@ if [[ "$action" == start ]]; then
   "${device[@]}" push "$script_dir/diagnostics/device_logcat.sh" "$remote_dir/device_logcat.sh" >/dev/null
   # These are pre-test observations, not samples taken during the later stall.
   "${device[@]}" shell 'getprop ro.build.fingerprint; getprop ro.build.version.sdk; date; cat /proc/uptime' >"$out/device-before.txt"
-  "${device[@]}" shell dumpsys package com.labsii.voices >"$out/package-before.txt"
+  "${device[@]}" shell dumpsys package com.labsii.voices.debug >"$out/package-before.txt"
   "${device[@]}" shell "sh '$remote_dir/device_logcat.sh' start '$remote_dir'"
   if ! "${device[@]}" shell "perfetto --txt -c - --detach=$key -o '$remote_trace'" \
       <"$out/stall.pbtxt" >"$out/perfetto-start.txt" 2>&1; then
@@ -80,7 +80,7 @@ else
   # A reconnect can resolve the fault. These snapshots are explicitly labelled
   # POST-reconnect and must not be used as the state at the time of the stall.
   "${device[@]}" shell dumpsys activity processes >"$out/activity-processes-after.txt" 2>&1 || true
-  "${device[@]}" shell dumpsys activity services com.labsii.voices >"$out/engine-services-after.txt" 2>&1 || true
+  "${device[@]}" shell dumpsys activity services com.labsii.voices.debug >"$out/engine-services-after.txt" 2>&1 || true
   "${device[@]}" shell dumpsys power >"$out/power-after.txt" 2>&1 || true
   "${device[@]}" shell dumpsys deviceidle >"$out/deviceidle-after.txt" 2>&1 || true
   "${device[@]}" shell ps -A -T >"$out/threads-after.txt" 2>&1 || true

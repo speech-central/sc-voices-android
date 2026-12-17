@@ -8,6 +8,7 @@
 //   gen_fp16_to_fp32 / gen_fp32_to_fp16 — buffer conversion at boundaries
 //   gen_avg_three_fp32 — average 3 fp32 buffers
 
+#include "runtime_plan.h"
 #include "opencl_context.h"
 #include "device_quirks.h"
 #include "weights.h"
@@ -18,6 +19,13 @@
 #include "cancellation.h"
 #include "tts_gpu_guard.h"
 #include "generator_dsp.h"
+#include "harmonic_job.h"
+#include "window_kernel.h"
+#include "dot8_window.h"
+#include "c_windows.h"
+#include "texture_conv.h"
+#include "precise_conv.h"
+#include "inverse_table.h"
 #include <chrono>
 #include <stdexcept>
 #include <algorithm>
@@ -99,6 +107,7 @@ static cl_kernel  g_kf_in_adain_snake_h2h = nullptr;
 static cl_kernel  g_kf_add_from_h = nullptr;
 static cl_kernel  g_kf_conv1d_hh_lds = nullptr;
 static cl_kernel  g_kf_conv1d_ht = nullptr;
+static cl_kernel  g_window = nullptr;
 static cl_kernel  g_kf_istft = nullptr;
 static cl_kernel  g_kf_conv1d_ht8 = nullptr;
 static cl_kernel  g_kf_conv1d_ht48 = nullptr;
@@ -1797,6 +1806,16 @@ static bool ensure_built_gf(OpenCLContext& cl_ctx) {
     g_gf_prog = nnopt_build_program_cached(cl_ctx.context(), dev, k_gf_src,
                                             gf_opts.c_str(), "generator_fp32", &err);
     if (!g_gf_prog) return false;
+    if (synthesis::plan.texture()) {
+        texture_conv::session.build(cl_ctx.context(),dev,gf_opts);
+        cl_int windowStatus=CL_SUCCESS;
+        auto variant=nnopt_build_program_cached(cl_ctx.context(),dev,kWindowSource,
+            gf_opts.c_str(),"texture_window",&windowStatus);
+        if (variant) {
+            g_window=clCreateKernel(variant,"conv1d_ht_window",&windowStatus);
+            clReleaseProgram(variant);
+        }
+    }
     g_kf_f16_to_f32 = clCreateKernel(g_gf_prog, "cvt_f16_to_f32", &err);
     g_kf_f32_to_f16 = clCreateKernel(g_gf_prog, "cvt_f32_to_f16", &err);
     g_kf_instnorm   = clCreateKernel(g_gf_prog, "instnorm_f32", &err);
@@ -2014,6 +2033,16 @@ static cl_kernel  g_ki8_absmax_fin = nullptr;
 static cl_kernel  g_ki8_quant_lc = nullptr;
 static cl_kernel  g_ki8_wpack = nullptr;
 static cl_kernel  g_ki8_conv = nullptr;
+static cl_kernel  g_dot8_window = nullptr;
+
+// Non-owning, graph-scoped view. The ordered queue consumes each pack before
+// the next quantizer overwrites it. Never reuse a slot across an arena reset.
+struct PackedWorkspace {
+    cl_mem buffer = nullptr;
+    int channels = 0, length = 0;
+    size_t capacity = 0;
+};
+static thread_local PackedWorkspace packed;
 
 static const char* k_i8_src = R"CLC(
 #pragma OPENCL EXTENSION cl_khr_fp16 : enable
@@ -2247,10 +2276,14 @@ static bool ensure_built_i8(OpenCLContext& cl_ctx) {
     cl_device_id dev = cl_ctx.device();
     size_t ext_sz = 0;
     clGetDeviceInfo(dev, CL_DEVICE_EXTENSIONS, 0, nullptr, &ext_sz);
-    std::string exts(ext_sz, '\0');
-    clGetDeviceInfo(dev, CL_DEVICE_EXTENSIONS, ext_sz, &exts[0], nullptr);
-    if (exts.find("cl_qcom_dot_product8") == std::string::npos) {
-        NNOPT_ERROR("NNOPT_DOT8=1 but device lacks cl_qcom_dot_product8 — falling back to fp16 conv");
+    if (!ext_sz || ext_sz>1024*1024) { checked=-1; return false; }
+    std::string exts(ext_sz,'\0');
+    if (clGetDeviceInfo(dev,CL_DEVICE_EXTENSIONS,ext_sz,exts.data(),nullptr)!=CL_SUCCESS) {
+        checked=-1;
+        return false;
+    }
+    const bool qualcomm = exts.find("cl_qcom_dot_product8") != std::string::npos;
+    if (!qualcomm && !synthesis::plan.khr) {
         checked = -1;
         return false;
     }
@@ -2261,8 +2294,18 @@ static bool ensure_built_i8(OpenCLContext& cl_ctx) {
         if (w[0] == 'h')      opts += " -DI8_WAVE_HALF=1";
         else if (w[0] == 'f') opts += " -DI8_WAVE_FULL=1";
     }
-    g_i8_prog = nnopt_build_program_cached(cl_ctx.context(), dev, k_i8_src,
-                                           opts.c_str(), "conv_i8_dot8", &err);
+    bool khr=false;
+    if (qualcomm) {
+        g_i8_prog=nnopt_build_program_cached(cl_ctx.context(),dev,k_i8_src,
+            opts.c_str(),"conv_i8_dot8",&err);
+    }
+    if (!g_i8_prog && synthesis::plan.khr) {
+        opts="-cl-std=CL3.0 "+opts;
+        const auto code=synthesis::packedKhr(k_i8_src);
+        if (!code.empty()) g_i8_prog=nnopt_build_program_cached(cl_ctx.context(),dev,code.c_str(),
+            opts.c_str(),"conv_khr_dot8",&err);
+        khr=!!g_i8_prog;
+    }
     if (!g_i8_prog) { checked = -1; return false; }
     g_ki8_absmax_part = clCreateKernel(g_i8_prog, "i8_absmax_part", &err);
     g_ki8_absmax_fin  = clCreateKernel(g_i8_prog, "i8_absmax_fin", &err);
@@ -2270,6 +2313,15 @@ static bool ensure_built_i8(OpenCLContext& cl_ctx) {
     g_ki8_wpack       = clCreateKernel(g_i8_prog, "i8_wpack", &err);
     g_ki8_conv        = clCreateKernel(g_i8_prog, "conv1d_i8_t8x4", &err);
     bool ok = g_ki8_absmax_part && g_ki8_absmax_fin && g_ki8_quant_lc && g_ki8_wpack && g_ki8_conv;
+    if (ok && synthesis::plan.dot()) {
+        const std::string window=khr ? synthesis::packedKhr(kDot8Window) : kDot8Window;
+        cl_program program = nnopt_build_program_cached(cl_ctx.context(), dev, window.c_str(),
+            opts.c_str(), "dot8_window45", &err);
+        if (program) {
+            g_dot8_window = clCreateKernel(program, "conv1d_i8_rolling", &err);
+            clReleaseProgram(program);
+        }
+    }
     checked = ok ? 1 : -1;
     return ok;
 }
@@ -2419,24 +2471,73 @@ static int conv1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
                 return 0;
             }
         }
-        clSetKernelArg(g_kf_conv1d_t8x4, 0, sizeof(cl_mem), &in_f32);
-        clSetKernelArg(g_kf_conv1d_t8x4, 1, sizeof(cl_mem), &W);
-        clSetKernelArg(g_kf_conv1d_t8x4, 2, sizeof(cl_mem), &out_f32);
-        clSetKernelArg(g_kf_conv1d_t8x4, 3, sizeof(cl_mem), &bias_arg);
-        clSetKernelArg(g_kf_conv1d_t8x4, 4, sizeof(int), &has_bias);
-        clSetKernelArg(g_kf_conv1d_t8x4, 5, sizeof(int), &C_in);
-        clSetKernelArg(g_kf_conv1d_t8x4, 6, sizeof(int), &C_out);
-        clSetKernelArg(g_kf_conv1d_t8x4, 7, sizeof(int), &L_in);
-        clSetKernelArg(g_kf_conv1d_t8x4, 8, sizeof(int), &L_out);
-        clSetKernelArg(g_kf_conv1d_t8x4, 9, sizeof(int), &K);
-        clSetKernelArg(g_kf_conv1d_t8x4, 10, sizeof(int), &padding);
-        clSetKernelArg(g_kf_conv1d_t8x4, 11, sizeof(int), &dilation);
-        const int local_t = 128;
-        size_t tiles_l = (size_t)((L_out + 3) / 4);
+        cl_kernel active = g_kf_conv1d_t8x4;
+        int width = 4, rows = 8;
+        // Strict FP32 only. If packing, compilation, binding or dispatch
+        // fails the ordinary generator still owns the untouched output.
+        if (synthesis::plan.precise() && precise_generator() && C_in==C_out &&
+            L_in==L_out && padding*2==(K-1)*dilation) {
+            const int shape=synthesis::shape(C_in,K,dilation);
+            const int id=synthesis::preciseId(shape);
+            if (id) {
+                precise_conv::Conv op{cl_ctx.context(),cl_ctx.device(),queue,
+                    in_f32,W,out_f32,bias_arg,has_bias,C_in,L_in,K,dilation};
+                if (op.launch(id)==CL_SUCCESS) {
+                    if (synthesis::graph.trace) {
+                        ++synthesis::graph.tuned;
+                        if (precise_conv::layout(id).pack) ++synthesis::graph.packs;
+                    }
+                    return 0;
+                }
+            }
+            if (shape>=0 && dilation==1) {
+                static thread_local cl_kernel window=nullptr;
+                static thread_local bool tried=false;
+                if (!tried) {
+                    tried=true;
+                    cl_int rc=0;
+                    auto prog=nnopt_build_program_cached(cl_ctx.context(),cl_ctx.device(),
+                        kCWindows,"","precise_window",&rc);
+                    if (prog) {
+                        window=clCreateKernel(prog,"c_window",&rc);
+                        clReleaseProgram(prog);
+                    }
+                }
+                if (window) {
+                    cl_uint idx=0;
+                    cl_int rc=0;
+                    auto set=[&](auto a){if (!rc) rc=clSetKernelArg(window,idx++,sizeof(a),&a);};
+                    set(in_f32); set(W); set(out_f32); set(bias_arg); set(has_bias); set(C_in);
+                    set(C_out); set(L_in); set(L_out); set(K); set(padding); set(dilation);
+                    const size_t gs[]={size_t(C_out/8),size_t((L_out+255)/256)*64},ls[]={1,64};
+                    if (!rc && !clEnqueueNDRangeKernel(queue,window,2,nullptr,gs,ls,0,nullptr,nullptr)) return 0;
+                }
+            }
+        }
+        auto arg = [&](cl_uint i, size_t bytes, const void* value) {
+            cl_int rc=clSetKernelArg(active,i,bytes,value);
+            return rc==CL_SUCCESS;
+        };
+        if (!arg(0, sizeof(cl_mem), &in_f32)) return -1;
+        if (!arg(1, sizeof(cl_mem), &W)) return -1;
+        if (!arg(2, sizeof(cl_mem), &out_f32)) return -1;
+        if (!arg(3, sizeof(cl_mem), &bias_arg)) return -1;
+        if (!arg(4, sizeof(int), &has_bias)) return -1;
+        if (!arg(5, sizeof(int), &C_in)) return -1;
+        if (!arg(6, sizeof(int), &C_out)) return -1;
+        if (!arg(7, sizeof(int), &L_in)) return -1;
+        if (!arg(8, sizeof(int), &L_out)) return -1;
+        if (!arg(9, sizeof(int), &K)) return -1;
+        if (!arg(10, sizeof(int), &padding)) return -1;
+        if (!arg(11, sizeof(int), &dilation)) return -1;
+        int local_t = 128;
+        size_t tiles_l = (size_t)((L_out + width - 1) / width);
         size_t tiles_l_padded = ((tiles_l + local_t - 1) / local_t) * local_t;
-        size_t gws[2] = {(size_t)((C_out + 7) / 8), tiles_l_padded};
+        size_t gws[2] = {(size_t)((C_out + rows - 1) / rows), tiles_l_padded};
         size_t lws[2] = {1, (size_t)local_t};
-        if (nnopt_enqueue_profiled(queue, g_kf_conv1d_t8x4, 2, nullptr, gws, lws, 0, nullptr, nullptr) != CL_SUCCESS) return -1;
+        cl_int launch;
+        launch=nnopt_enqueue_profiled(queue,active,2,nullptr,gws,lws,0,nullptr,nullptr);
+        if (launch != CL_SUCCESS) return -1;
         return 0;  // bias fused — skip the trailing bias_add block
     } else if (use_t4x4 && stride == 1 && groups == 1 && (C_out % 4) == 0) {
         // Register-tiled fast path (all generator resblock convs land here).
@@ -2813,7 +2914,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         const char* e = std::getenv("NNOPT_DOT8");
         use_dot8 = (e && e[0] == '0') ? 0 : 1;
     }
-    if (!precise_generator() && use_dot8 && (C_in % 16) == 0 && ensure_built_i8(cl_ctx)) {
+    if (!synthesis::plan.texture() && !precise_generator() && use_dot8 && (C_in % 16) == 0 && ensure_built_i8(cl_ctx)) {
         int Kp = 0, Co2, Ci2, K2;
         cl_mem Wimg = get_wn_conv_weight_image(cl_ctx, weights, queue, prefix, &Co2, &Ci2, &K2, &Kp);
         I8WCache wc;
@@ -2825,48 +2926,63 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
             int rows_alloc = L_in + 2 * padding + 4;
             cl_mem part = alloc_fp32(cl_ctx, 64);
             cl_mem sa   = alloc_fp32(cl_ctx, 2);
-            cl_mem xq   = g_gen_arena_active
-                ? g_gen_arena.get(cl_ctx.context(), (size_t)rows_alloc * Cq * sizeof(cl_uint))
-                : clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE,
-                                 (size_t)rows_alloc * Cq * sizeof(cl_uint), nullptr, nullptr);
+            const bool eligible = dilation == 1 && stride == 1;
+            const bool roll = synthesis::plan.dot() && eligible && g_dot8_window;
+            cl_kernel conv = roll ? g_dot8_window : g_ki8_conv;
+            size_t bytes = size_t(rows_alloc) * Cq * sizeof(cl_uint);
+            cl_mem xq = nullptr;
+            if (synthesis::plan.dot() && g_gen_arena_active && padding>=0 && padding<=25) {
+                if (!packed.buffer || packed.channels != C_in || packed.length != L_in) {
+                    // Maximum padding: (11-1)*5/2 each side, plus four tail rows.
+                    size_t capacity = size_t(L_in + 54) * Cq * sizeof(cl_uint);
+                    packed = {g_gen_arena.get(cl_ctx.context(), capacity), C_in, L_in, capacity};
+                    if (synthesis::graph.trace) ++synthesis::graph.workspaces;
+                }
+                if (bytes > packed.capacity) return -1;
+                xq = packed.buffer;
+            } else {
+                xq = g_gen_arena_active ? g_gen_arena.get(cl_ctx.context(), bytes)
+                     : clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE, bytes, nullptr, nullptr);
+            }
             if (part && sa && xq) {
+                cl_int status = CL_SUCCESS;
                 int N = C_in * L_in;
-                clSetKernelArg(g_ki8_absmax_part, 0, sizeof(cl_mem), &in_f16);
-                clSetKernelArg(g_ki8_absmax_part, 1, sizeof(int), &N);
-                clSetKernelArg(g_ki8_absmax_part, 2, sizeof(cl_mem), &part);
+                status |= clSetKernelArg(g_ki8_absmax_part, 0, sizeof(cl_mem), &in_f16);
+                status |= clSetKernelArg(g_ki8_absmax_part, 1, sizeof(int), &N);
+                status |= clSetKernelArg(g_ki8_absmax_part, 2, sizeof(cl_mem), &part);
                 size_t gws_a = 64 * 256, lws_a = 256;
-                nnopt_enqueue_profiled(queue, g_ki8_absmax_part, 1, nullptr, &gws_a, &lws_a, 0, nullptr, nullptr);
+                if (status == CL_SUCCESS) status = nnopt_enqueue_profiled(queue, g_ki8_absmax_part, 1, nullptr, &gws_a, &lws_a, 0, nullptr, nullptr);
                 int NP = 64;
-                clSetKernelArg(g_ki8_absmax_fin, 0, sizeof(cl_mem), &part);
-                clSetKernelArg(g_ki8_absmax_fin, 1, sizeof(int), &NP);
-                clSetKernelArg(g_ki8_absmax_fin, 2, sizeof(cl_mem), &sa);
+                status |= clSetKernelArg(g_ki8_absmax_fin, 0, sizeof(cl_mem), &part);
+                status |= clSetKernelArg(g_ki8_absmax_fin, 1, sizeof(int), &NP);
+                status |= clSetKernelArg(g_ki8_absmax_fin, 2, sizeof(cl_mem), &sa);
                 size_t gws_f = 64, lws_f = 64;
-                nnopt_enqueue_profiled(queue, g_ki8_absmax_fin, 1, nullptr, &gws_f, &lws_f, 0, nullptr, nullptr);
-                clSetKernelArg(g_ki8_quant_lc, 0, sizeof(cl_mem), &in_f16);
-                clSetKernelArg(g_ki8_quant_lc, 1, sizeof(cl_mem), &sa);
-                clSetKernelArg(g_ki8_quant_lc, 2, sizeof(cl_mem), &xq);
-                clSetKernelArg(g_ki8_quant_lc, 3, sizeof(int), &C_in);
-                clSetKernelArg(g_ki8_quant_lc, 4, sizeof(int), &L_in);
-                clSetKernelArg(g_ki8_quant_lc, 5, sizeof(int), &padding);
-                clSetKernelArg(g_ki8_quant_lc, 6, sizeof(int), &rows_alloc);
+                if (status == CL_SUCCESS) status = nnopt_enqueue_profiled(queue, g_ki8_absmax_fin, 1, nullptr, &gws_f, &lws_f, 0, nullptr, nullptr);
+                status |= clSetKernelArg(g_ki8_quant_lc, 0, sizeof(cl_mem), &in_f16);
+                status |= clSetKernelArg(g_ki8_quant_lc, 1, sizeof(cl_mem), &sa);
+                status |= clSetKernelArg(g_ki8_quant_lc, 2, sizeof(cl_mem), &xq);
+                status |= clSetKernelArg(g_ki8_quant_lc, 3, sizeof(int), &C_in);
+                status |= clSetKernelArg(g_ki8_quant_lc, 4, sizeof(int), &L_in);
+                status |= clSetKernelArg(g_ki8_quant_lc, 5, sizeof(int), &padding);
+                status |= clSetKernelArg(g_ki8_quant_lc, 6, sizeof(int), &rows_alloc);
                 // 32x32 tiles, one 256-lane WG per tile (8 rows-of-32 sweeps).
                 size_t gws_q[2] = {(size_t)((rows_alloc + 31) / 32) * 256,
                                    (size_t)((Cq + 31) / 32)};
                 size_t lws_q[2] = {256, 1};
-                nnopt_enqueue_profiled(queue, g_ki8_quant_lc, 2, nullptr, gws_q, lws_q, 0, nullptr, nullptr);
-                clSetKernelArg(g_ki8_conv, 0, sizeof(cl_mem), &xq);
-                clSetKernelArg(g_ki8_conv, 1, sizeof(cl_mem), &wc.wq);
-                clSetKernelArg(g_ki8_conv, 2, sizeof(cl_mem), &wc.sw);
-                clSetKernelArg(g_ki8_conv, 3, sizeof(cl_mem), &wc.wsum);
-                clSetKernelArg(g_ki8_conv, 4, sizeof(cl_mem), &sa);
-                clSetKernelArg(g_ki8_conv, 5, sizeof(cl_mem), &out_f16);
-                clSetKernelArg(g_ki8_conv, 6, sizeof(cl_mem), &bias_arg);
-                clSetKernelArg(g_ki8_conv, 7, sizeof(int), &has_bias);
-                clSetKernelArg(g_ki8_conv, 8, sizeof(int), &C_in);
-                clSetKernelArg(g_ki8_conv, 9, sizeof(int), &C_out);
-                clSetKernelArg(g_ki8_conv, 10, sizeof(int), &L_out);
-                clSetKernelArg(g_ki8_conv, 11, sizeof(int), &K);
-                clSetKernelArg(g_ki8_conv, 12, sizeof(int), &dilation);
+                if (status == CL_SUCCESS) status = nnopt_enqueue_profiled(queue, g_ki8_quant_lc, 2, nullptr, gws_q, lws_q, 0, nullptr, nullptr);
+                status |= clSetKernelArg(conv, 0, sizeof(cl_mem), &xq);
+                status |= clSetKernelArg(conv, 1, sizeof(cl_mem), &wc.wq);
+                status |= clSetKernelArg(conv, 2, sizeof(cl_mem), &wc.sw);
+                status |= clSetKernelArg(conv, 3, sizeof(cl_mem), &wc.wsum);
+                status |= clSetKernelArg(conv, 4, sizeof(cl_mem), &sa);
+                status |= clSetKernelArg(conv, 5, sizeof(cl_mem), &out_f16);
+                status |= clSetKernelArg(conv, 6, sizeof(cl_mem), &bias_arg);
+                status |= clSetKernelArg(conv, 7, sizeof(int), &has_bias);
+                status |= clSetKernelArg(conv, 8, sizeof(int), &C_in);
+                status |= clSetKernelArg(conv, 9, sizeof(int), &C_out);
+                status |= clSetKernelArg(conv, 10, sizeof(int), &L_out);
+                status |= clSetKernelArg(conv, 11, sizeof(int), &K);
+                status |= clSetKernelArg(conv, 12, sizeof(int), &dilation);
                 // WG geometry: start from the fp16 winner's shape (4,32);
                 // NNOPT_I8_L0/I8_LT sweep it.
                 static int s_i8_l0 = -1, s_i8_lt = -1;
@@ -2883,9 +2999,16 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
                 size_t oc8_pad = ((oc8 + s_i8_l0 - 1) / s_i8_l0) * s_i8_l0;
                 size_t gws_c[2] = {oc8_pad, tiles_l_pad};
                 size_t lws_c[2] = {(size_t)s_i8_l0, (size_t)s_i8_lt};
-                cl_int cerr = nnopt_enqueue_profiled(queue, g_ki8_conv, 2, nullptr, gws_c, lws_c, 0, nullptr, nullptr);
+                cl_int cerr = status;
+                if (!cerr) cerr=nnopt_enqueue_profiled(queue,conv,2,nullptr,gws_c,lws_c,0,nullptr,nullptr);
                 gen_release(part); gen_release(sa); gen_release(xq);
-                if (cerr == CL_SUCCESS) return 0;
+                if (cerr==CL_SUCCESS) {
+                    if (synthesis::graph.trace) {
+                        ++synthesis::graph.dotConvs;
+                        if (roll) ++synthesis::graph.rolling;
+                    }
+                    return 0;
+                }
                 NNOPT_ERROR_FMT("conv1d_i8 %s: dispatch failed (%d), falling back", prefix.c_str(), (int)cerr);
             } else {
                 gen_release(part); gen_release(sa); gen_release(xq);
@@ -2953,18 +3076,33 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
                 nnopt_enqueue_profiled(queue, g_kf_conv1d_ht8, 2, nullptr, gws8, lws8, 0, nullptr, nullptr);
                 return 0;
             }
-            clSetKernelArg(g_kf_conv1d_ht, 0, sizeof(cl_mem), &in_f16);
-            clSetKernelArg(g_kf_conv1d_ht, 1, sizeof(cl_mem), &Wimg);
-            clSetKernelArg(g_kf_conv1d_ht, 2, sizeof(cl_mem), &out_f16);
-            clSetKernelArg(g_kf_conv1d_ht, 3, sizeof(cl_mem), &bias_arg);
-            clSetKernelArg(g_kf_conv1d_ht, 4, sizeof(int), &has_bias);
-            clSetKernelArg(g_kf_conv1d_ht, 5, sizeof(int), &C_in);
-            clSetKernelArg(g_kf_conv1d_ht, 6, sizeof(int), &C_out);
-            clSetKernelArg(g_kf_conv1d_ht, 7, sizeof(int), &L_in);
-            clSetKernelArg(g_kf_conv1d_ht, 8, sizeof(int), &L_out);
-            clSetKernelArg(g_kf_conv1d_ht, 9, sizeof(int), &Kp);
-            clSetKernelArg(g_kf_conv1d_ht, 10, sizeof(int), &padding);
-            clSetKernelArg(g_kf_conv1d_ht, 11, sizeof(int), &dilation);
+            auto bindTexture = [&](cl_kernel kernel) {
+                if (!kernel) return false;
+                cl_int argError = CL_SUCCESS;
+                argError |= clSetKernelArg(kernel, 0, sizeof(cl_mem), &in_f16);
+                argError |= clSetKernelArg(kernel, 1, sizeof(cl_mem), &Wimg);
+                argError |= clSetKernelArg(kernel, 2, sizeof(cl_mem), &out_f16);
+                argError |= clSetKernelArg(kernel, 3, sizeof(cl_mem), &bias_arg);
+                argError |= clSetKernelArg(kernel, 4, sizeof(int), &has_bias);
+                argError |= clSetKernelArg(kernel, 5, sizeof(int), &C_in);
+                argError |= clSetKernelArg(kernel, 6, sizeof(int), &C_out);
+                argError |= clSetKernelArg(kernel, 7, sizeof(int), &L_in);
+                argError |= clSetKernelArg(kernel, 8, sizeof(int), &L_out);
+                argError |= clSetKernelArg(kernel, 9, sizeof(int), &Kp);
+                argError |= clSetKernelArg(kernel, 10, sizeof(int), &padding);
+                argError |= clSetKernelArg(kernel, 11, sizeof(int), &dilation);
+                return argError==CL_SUCCESS;
+            };
+            if (synthesis::plan.texture() && C_in==C_out && L_in==L_out && stride==1 &&
+                Kp==K+1 && padding==(K/2)*dilation && synthesis::shape(C_in,K,dilation)>=0) {
+                if (texture_conv::residual(queue,in_f16,Wimg,out_f16,bias_arg,has_bias,C_out,L_out,K,dilation))
+                    return 0;
+                if (dilation==1 && bindTexture(g_window)) {
+                    const size_t gs[]={size_t(C_out/8),size_t((L_out+127)/128)*32},ls[]={4,32};
+                    if (!clEnqueueNDRangeKernel(queue,g_window,2,nullptr,gs,ls,0,nullptr,nullptr)) return 0;
+                }
+            }
+            if (!bindTexture(g_kf_conv1d_ht)) return -1;
             // Workgroup geometry sweep knobs (§6.1.5: the (1,128) shape
             // predates the texture rewrite). NNOPT_HT_LT = lws along the
             // ol-tile dim (default 128); NNOPT_HT_L0 = lws along the oc-octet
@@ -3642,7 +3780,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
                                     cl_mem ref_s_dec_fp16,    // [256]
                                     int T_dec_final,
                                     int T_frames,
-                                    std::vector<int16_t>& out_pcm_int16) {
+                                    std::vector<int16_t>& out_pcm_int16, HarmonicJob& source) {
     #define TTS_GEN_CANCEL_POINT() do { if (nnopt_tts_cancelled()) return -2; } while (0)
     if (!ensure_built_gf(cl_ctx)) return -1;
     (void)N_pred_fp16; (void)T_frames;
@@ -3658,70 +3796,26 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     int T_audio_full = T_dec_final * upsample_to_audio_full;
     int T_high_stft = T_audio_full / hop + 1;
 
-    // ─── Compute har on host (SineGen + STFT in fp64) then upload to GPU fp32 ───
-    // Read F0 to host, compute har, upload
-    std::vector<float> F0_host(T_dec_final);  // F0_pred at T_dec_final wait no — F0_pred is at T_frames*2 which equals T_dec_final
-    {
-        std::vector<uint16_t> fh(T_dec_final);
+    if (!source.prepared()) {
         nnopt_tts_stage("generator_f0_read_begin");
-        clEnqueueReadBuffer(queue, F0_pred_fp16, CL_TRUE, 0, sizeof(uint16_t)*T_dec_final, fh.data(), 0, nullptr, nullptr);
+        if (source.prepare(queue, F0_pred_fp16, weights, T_dec_final, false)) {
+            NNOPT_ERROR("Harmonic input readback failed");
+            return -1;
+        }
         nnopt_tts_stage("generator_f0_read_end");
-        for (int i = 0; i < T_dec_final; ++i) F0_host[i] = nnopt_f16_to_f32(fh[i]);
     }
-    // Read style first 128
-    std::vector<float> style_full(256), style(128);
-    {
-        std::vector<uint16_t> sh(256);
-        clEnqueueReadBuffer(queue, ref_s_dec_fp16, CL_TRUE, 0, sizeof(uint16_t)*256, sh.data(), 0, nullptr, nullptr);
-        for (int i = 0; i < 256; ++i) style_full[i] = nnopt_f16_to_f32(sh[i]);
-        for (int i = 0; i < 128; ++i) style[i] = style_full[i];
+    // Keep the existing blocking style read on both paths to preserve the
+    // same decoder completion boundary before consuming the spectrum.
+    uint16_t styleHalf[256];
+    if (clEnqueueReadBuffer(queue, ref_s_dec_fp16, CL_TRUE, 0, sizeof(styleHalf),
+                            styleHalf, 0, nullptr, nullptr) != CL_SUCCESS) return -1;
+    const int sourceRc = source.finish(T_dec_final);
+    if (sourceRc) {
+        if (sourceRc != -2) NNOPT_ERROR("Harmonic preparation failed");
+        return sourceRc;
     }
-    // Upsample F0 → cumsum → SineGen → l_linear → tanh → har_source → STFT → har [22, T_high_stft]
-    std::vector<float> har_host((size_t)22 * T_high_stft);
-    {
-        // F0 upsample to T_audio_full (linear)
-        std::vector<float> f0_up(T_audio_full);
-        for (int t = 0; t < T_audio_full; ++t) {
-            if ((t & 4095) == 0 && nnopt_tts_cancelled()) return -2;
-            double pos = (double)t * (double)(T_dec_final - 1) / (double)(T_audio_full - 1);
-            int t0 = (int)pos; int t1 = std::min(t0 + 1, T_dec_final - 1);
-            double frac = pos - t0;
-            f0_up[t] = (float)((1.0 - frac) * F0_host[t0] + frac * F0_host[t1]);
-        }
-        int n_harm = 9;
-        double samp_rate = 24000.0, voiced_th = 10.0, sine_amp = 0.1;
-        std::vector<double> cumphase(T_audio_full);
-        double acc = 0.0;
-        for (int t = 0; t < T_audio_full; ++t) {
-            if ((t & 4095) == 0 && nnopt_tts_cancelled()) return -2;
-            acc += f0_up[t] / samp_rate; cumphase[t] = acc;
-        }
-        // l_linear weights
-        std::vector<float> lm_w(9), lm_b(1);
-        cl_mem lw = weights.get_buffer("decoder.module.generator.m_source.l_linear.weight");
-        cl_mem lb = weights.get_buffer("decoder.module.generator.m_source.l_linear.bias");
-        if (lw) {
-            std::vector<uint16_t> wh(9); clEnqueueReadBuffer(queue, lw, CL_TRUE, 0, sizeof(uint16_t)*9, wh.data(), 0, nullptr, nullptr);
-            for (int i = 0; i < 9; ++i) lm_w[i] = nnopt_f16_to_f32(wh[i]);
-        }
-        if (lb) {
-            std::vector<uint16_t> bh(1); clEnqueueReadBuffer(queue, lb, CL_TRUE, 0, sizeof(uint16_t), bh.data(), 0, nullptr, nullptr);
-            lm_b[0] = nnopt_f16_to_f32(bh[0]);
-        }
-        std::vector<float> har_source(T_audio_full);
-        for (int t = 0; t < T_audio_full; ++t) {
-            if ((t & 4095) == 0 && nnopt_tts_cancelled()) return -2;
-            double u = f0_up[t] > voiced_th ? 1.0 : 0.0;
-            double s = lm_b[0];
-            for (int h = 0; h < n_harm; ++h) {
-                double phi = 2.0 * M_PI * (double)(h + 1) * cumphase[t];
-                s += (double)lm_w[h] * std::sin(phi) * sine_amp * u;
-            }
-            har_source[t] = (float)std::tanh(s);
-        }
-        const int rc = kokoro_dsp::forward(har_source, har_host);
-        if (rc) return rc;
-    }
+    const auto& har_host = source.spectrum();
+    if (har_host.size() != size_t(22) * T_high_stft) return -1;
     TTS_GEN_CANCEL_POINT();
     // ─── Recording-stable persistent state (per T) ─────────────────────────
     // The generator span (leaky→ups0→noise→resblocks→ups1→…→conv_post) is a
@@ -3788,6 +3882,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     if (T_dec_final != s_gr.T) { s_gr.T = T_dec_final; s_gr.calls = 0; }
     s_gr.calls++;
     g_gen_arena.reset();
+    packed = {};
     cl_ulong global_bytes = 0;
     if (clGetDeviceInfo(cl_ctx.device(), CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(global_bytes), &global_bytes, nullptr) == CL_SUCCESS && global_bytes)
         g_gen_arena.budget = std::min<size_t>(768ULL * 1024 * 1024, (size_t)(global_bytes / 3));
@@ -3821,7 +3916,8 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     // x_enc conversion. x_enc_fp16/ref_s_dec_fp16 handles change per utterance
     // so the span only ever sees the stable copies.
     cl_mem har_fp32 = s_gr.har;
-    clEnqueueWriteBuffer(queue, har_fp32, CL_TRUE, 0, sizeof(float) * 22 * T_high_stft, har_host.data(), 0, nullptr, nullptr);
+    if (clEnqueueWriteBuffer(queue, har_fp32, CL_TRUE, 0, sizeof(float) * har_host.size(),
+                             har_host.data(), 0, nullptr, nullptr) != CL_SUCCESS) return -1;
     clEnqueueCopyBuffer(queue, ref_s_dec_fp16, s_gr.refs, 0, 0, sizeof(uint16_t) * 256, 0, nullptr, nullptr);
     cl_mem refs = s_gr.refs;
     gen_fp16_to_fp32(cl_ctx, queue, x_enc_fp16, s_gr.x, 512 * T_dec_final);
@@ -4060,7 +4156,8 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         // Host fp64 path (NNOPT_HOST_ISTFT=1): cpost readback + CPU loop.
         std::vector<float> cpost_host((size_t)22 * L_cp);
         if (clEnqueueReadBuffer(queue, cpost_out, CL_TRUE, 0, sizeof(float) * 22 * L_cp, cpost_host.data(), 0, nullptr, nullptr) != CL_SUCCESS) return -1;
-        kokoro_dsp::inverse(cpost_host, audio);
+        if (synthesis::plan.precise()) precise_conv::inverse(cpost_host,audio);
+        else kokoro_dsp::inverse(cpost_host,audio);
     }
 
     // center=True trim + DC removal. NO loudness normalization: the reference

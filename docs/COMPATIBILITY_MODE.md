@@ -1,4 +1,4 @@
-# Compatibility mode in 0.6.44 (68)
+# Compatibility mode in 1.0 (106)
 
 This is a regular release with the standard (A) and compatibility (C) generator paths. Both use OpenCL; C avoids a set of fast generator kernels and uses stricter arithmetic. It is not a CPU-only engine. B and the beta comparison/export UI are not included.
 
@@ -8,4 +8,4 @@ The calibration is specifically for the pinned model, af_heart, “This is a sho
 
 During setup, a non-finite result or a confirmed native generator failure in A before any audio can also trigger a test of C. The failed worker must retire first, and C must produce non-silent audio before it can be selected. Ordinary reading has no fixture readbacks. It will only retry a numerical failure if no PCM was delivered for the request; it shares the existing single retry budget with deadline recovery. Cancellation and generic errors do not select C. Remember C after a recovered utterance is accepted by Android. Do not present the estimate measured with one generator as the speed of the other.
 
-For an on-device release check, install over the previous signed version, open SC Kokoro once and let the device test finish. On a known unaffected device Automatic should report standard mode. On a device reproducing the calibrated Xclipse fault it should report compatibility mode if the correction is confirmed. Use **Change mode** to select C, listen to a passage, then return to Automatic. **Copy diagnostics** includes the host, active generator, and (in the session where the test ran) its evidence. The report does not include reader text or audio. The beta evidence does not establish compatibility for every Xclipse device or driver.
+For an on-device release check, install over the previous signed version, open SC Kokoro once and let the device test finish. On a known unaffected device Automatic should report standard mode. On a device reproducing the calibrated Xclipse fault it should report compatibility mode if the correction is confirmed. Use **Change mode** to select C, listen to a passage, then return to Automatic. In a debug build, **Copy diagnostics** includes the host, active generator, and (in the session where the test ran) its evidence. The report does not include reader text or audio. The beta evidence does not establish compatibility for every Xclipse device or driver.

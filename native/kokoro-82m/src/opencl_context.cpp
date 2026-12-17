@@ -119,8 +119,8 @@ bool OpenCLContext::initialize_selected() {
     }
 
     const char* profile = std::getenv("NNOPT_PROFILE");
-    queue_ = clCreateCommandQueue(context_, device_,
-        (profile && profile[0] == '1') ? CL_QUEUE_PROFILING_ENABLE : 0, &err);
+    bool timedQueue = profile && profile[0] == '1';
+    queue_ = clCreateCommandQueue(context_, device_, timedQueue ? CL_QUEUE_PROFILING_ENABLE : 0, &err);
     if (err != CL_SUCCESS || !queue_) {
         fprintf(stderr, "KOKORO_OPENCL queue creation failed code=%d\n", err);
         return false;
@@ -128,9 +128,8 @@ bool OpenCLContext::initialize_selected() {
 
     // Do not veto inference with a synthetic FP16 test. Real kernels are authoritative.
 
-    // ── One-time device banner (matches mms-tts format). Always shown — it's
-    // small + useful. Debug builds additionally dump the full extensions list.
-    {
+    // Device metadata and subgroup diagnostics are only needed for debug reports.
+    if (const char* diag = std::getenv("NNOPT_DIAGNOSTICS"); diag && diag[0] == '1') {
         char platform_name[128] = {0};
         char device_name[128]   = {0};
         char device_version[128]= {0};

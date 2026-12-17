@@ -49,7 +49,7 @@ class CreditsActivity : Activity() {
         }
         root.addView(ScrollView(this).apply { addView(notice) },
             LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
-        setContentView(root)
+        setSafeContent(root)
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

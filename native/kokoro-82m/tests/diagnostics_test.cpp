@@ -6,5 +6,7 @@
 int main() {
     nnopt_tts_begin(42);
     nnopt_tts_stage("diagnostic_test value=%d", 7);
+    nnopt_tts_stage("generator_begin");
+    nnopt_tts_stage("probe=heart1 profile=%s", "standard");
     return 0;
 }
