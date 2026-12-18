@@ -54,6 +54,8 @@ public:
     // Restores clause-ending punctuation omitted by the eSpeak IPA API.
     std::vector<int32_t> phonemize(const std::string& text) const;
 
+    // Serialize with phonemize() on the worker thread. Retire on failure.
+    bool select_voice(const std::string& voice);
     bool ready() const { return ready_; }
 
 private:

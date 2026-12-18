@@ -39,6 +39,7 @@ internal class KokoroTestCapture(val mode: KokoroWorkerMode, val profile: Genera
             check(current == null) { "A device test is already running" }
             return KokoroTestCapture(mode, profile).also { current = it }
         }
+        fun inProgress(): Boolean = current != null
         fun find(token: String?): KokoroTestCapture? = current?.takeIf { token != null && it.token == token }
         @Synchronized fun end(capture: KokoroTestCapture) { if (current === capture) current = null }
     }

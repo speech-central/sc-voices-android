@@ -55,7 +55,7 @@ class KokoroSessionTest {
             }
             override fun close() { closeGate?.await() }
         }
-        init { if (announceReady) event("ready. protocol=3 build=test") }
+        init { if (announceReady) event("ready. protocol=3 build=test sayv=1") }
         fun event(value: String) = errors.put((value + "\n").toByteArray())
         fun success(id: String) {
             event("KOKORO_PCM_BEGIN $id 2 24000")
@@ -811,4 +811,144 @@ class KokoroSessionTest {
         }
     }
 
+
+    private fun namedVoice(id: String) = KokoroVoices.all.single { it.id == id }
+
+    @Test fun preloadedWorkerReadsEveryManifestVoiceOnBothHostsAndProfiles() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-sayv").toFile()
+        File(dir, "libkokoro.so").writeText("fixture")
+        File(dir, "libkokoro_service.so").writeText("fixture")
+        try {
+            for (mode in KokoroWorkerMode.entries) for (profile in GeneratorProfile.entries) {
+                val frames = LinkedBlockingQueue<String>()
+                val launches = mutableListOf<String>()
+                fun spawn(builder: ProcessBuilder): Process {
+                    launches.add(File(builder.command().first()).name)
+                    assertEquals("1", builder.environment()["NNOPT_OPTIMIZE"])
+                    assertEquals(profile.id, builder.environment()["NNOPT_GENERATOR_PROFILE"])
+                    assertEquals("off", builder.environment()["NNOPT_GENERATOR_PROBE"])
+                    assertFalse(builder.environment().containsKey("NNOPT_DIAGNOSTICS"))
+                    return FakeProcess { p, line ->
+                        frames.add(line)
+                        p.success(line.split(' ')[1])
+                    }
+                }
+                val session = KokoroSession(dir.path, dir, processFactory = ::spawn, serviceProcessFactory = ::spawn)
+                try {
+                    session.preload(mode, profile, namedVoice("af_heart"))
+                    assertTrue(frames.isEmpty())
+                    assertEquals(1, launches.size)
+                    for (v in KokoroVoices.all.reversed() + namedVoice("af_heart")) {
+                        val req = session.beginRequest(mode, profile = profile)
+                        session.start(req, v.localPath, v.phonemizerVoice)
+                        session.speak(req, "Hello\nWorld", 1f, pitch = 1.15f) {}
+                        session.finishRequest(req)
+                        val fields = frames.remove().split(' ')
+                        assertEquals("SAYV", fields[0])
+                        assertEquals(listOf("1.000", "1.15", v.id, v.phonemizerVoice, "Hello", "World"), fields.drop(2))
+                    }
+                    val lib = if (mode == KokoroWorkerMode.EXECUTABLE) "libkokoro.so" else "libkokoro_service.so"
+                    assertEquals(listOf(lib), launches)
+                } finally { session.close() }
+            }
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun requestWithDifferentVoiceJoinsPreloadWithoutLaunchingAgain() = runBlocking {
+        val process = FakeProcess(announceReady = false) { p, line ->
+            assertTrue(line.endsWith(" bf_alice en-gb Hello."))
+            p.success(line.split(' ')[1])
+        }
+        val launched = CompletableDeferred<Unit>()
+        var count = 0
+        fixture({ count++; launched.complete(Unit); process }) { session ->
+            val preload = async { session.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, namedVoice("af_heart")) }
+            withTimeout(2000) { launched.await() }
+            val req = session.beginRequest()
+            val alice = namedVoice("bf_alice")
+            val joining = async(start = CoroutineStart.UNDISPATCHED) {
+                session.start(req, alice.localPath, alice.phonemizerVoice)
+            }
+            assertFalse(joining.isCompleted)
+            process.event("ready. protocol=3 sayv=1")
+            withTimeout(2000) { preload.await(); joining.await() }
+            session.speak(req, "Hello.", 1f) {}
+            session.finishRequest(req)
+            assertEquals(1, count)
+        }
+    }
+
+    @Test fun discoveryShutdownInterruptsPreloadWhileWaitingForNativeReadiness() = runBlocking {
+        val process = FakeProcess(announceReady = false) { _, _ -> fail("unexpected synthesis") }
+        val launched = CompletableDeferred<Unit>()
+        fixture({ launched.complete(Unit); process }) { session ->
+            val loading = async {
+                runCatching { session.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, namedVoice("af_heart")) }
+            }
+            withTimeout(2000) { launched.await() }
+            session.close()
+            assertTrue(withTimeout(2000) { loading.await() }.isFailure)
+            assertTrue(process.ended.await(2, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun failedPreloadCanBeRetriedByRealRequestAndLatePreloadSkipsIt() = runBlocking {
+        var count = 0
+        val voice = namedVoice("af_bella")
+        fixture({
+            if (++count == 1) throw IOException("simulated failure")
+            FakeProcess { p, line -> p.success(line.split(' ')[1]) }
+        }) { session ->
+            assertTrue(runCatching {
+                session.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, voice)
+            }.isFailure)
+            val req = session.beginRequest()
+            session.preload(req.mode, req.profile, voice)
+            assertEquals(1, count)
+            session.start(req, voice.localPath, voice.phonemizerVoice)
+            session.speak(req, "Hello.", 1f) {}
+            session.finishRequest(req)
+            assertEquals(2, count)
+        }
+    }
+
+    @Test fun preloadedVoiceCannotLeakIntoCalibrationOrAChangedProfile() = runBlocking {
+        val launched = mutableListOf<ProcessBuilder>()
+        val frames = LinkedBlockingQueue<String>()
+        val voice = namedVoice("af_heart")
+        fixture({ FakeProcess { p, line -> frames.add(line); p.success(line.split(' ')[1]) } },
+            onBuilder = { launched.add(it) }) { session ->
+            session.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, voice)
+            for (test in listOf(false,true)) {
+                val req = session.beginRequest(profile = GeneratorProfile.COMPATIBLE, deviceTest = test)
+                req.measureFixture = test
+                session.start(req, voice.localPath, voice.phonemizerVoice)
+                session.speak(req, HeartFixture.text, 1f) {}
+                assertEquals(if (test) "SAY" else "SAYV", frames.remove().substringBefore(' '))
+                session.finishRequest(req)
+            }
+            assertEquals(listOf("standard","precise","precise"), launched.map { it.environment()["NNOPT_GENERATOR_PROFILE"] })
+            assertEquals(listOf("off","off","heart1"), launched.map { it.environment()["NNOPT_GENERATOR_PROBE"] })
+        }
+    }
+
+    @Test fun unusedPreloadRetiresAndFilesOrMissingCapabilitiesCannotBeReusedSilently() = runBlocking {
+        val voice = namedVoice("af_heart")
+        val p = FakeProcess { _, _ -> fail() }
+        fixture({ p }, idleTimeout = 50) { session ->
+            session.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, voice)
+            assertTrue(p.ended.await(2, TimeUnit.SECONDS))
+        }
+        val old = FakeProcess(announceReady = false) { _, _ -> fail() }
+        old.event("ready. protocol=3 build=old")
+        fixture({ old }) { session ->
+            val req = session.beginRequest()
+            assertTrue(runCatching { session.start(req, voice.localPath, voice.phonemizerVoice) }.exceptionOrNull() is IOException)
+            assertTrue(old.ended.await(2, TimeUnit.SECONDS))
+            session.finishRequest(req)
+        }
+        assertTrue(runCatching {
+            KokoroProtocol.say(1, 1f, "Hello", voice = voice.copy(id = "../bad"))
+        }.isFailure)
+    }
 }

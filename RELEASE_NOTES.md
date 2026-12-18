@@ -1,3 +1,10 @@
+# SC Kokoro 1.0.1 (107)
+
+- Starts loading the installed model when Android creates the speech service.
+- Reads weights in file order and reuses the installed voice list during discovery.
+- Switches narrators and pronunciation languages within a reading session while keeping the model loaded.
+- Retains the 1.0 GPU paths for standard Adreno, DOT8-capable Adreno and Xclipse in compatibility mode.
+
 # SC Kokoro 1.0 (106)
 
 - Speeds up speech generation with separate paths for standard Adreno, DOT8-capable Adreno, and Xclipse in compatibility mode. The device chooses automatically.

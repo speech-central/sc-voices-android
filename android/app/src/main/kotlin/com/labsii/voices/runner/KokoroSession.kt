@@ -58,7 +58,8 @@ class KokoroSession internal constructor(
         diagnosticsEnabled = diagnosticsEnabled && com.labsii.voices.BuildConfig.DEBUG,
         serviceProcessFactory = { KokoroServiceProcess.start(context.applicationContext, it) },
     )
-    private class Startup(val request: Request) {
+    private class Startup(val request: Request, val preload: Boolean = false) {
+        var target: Worker? = null // guarded by lock, even before a real request binds
         val result = CompletableDeferred<Unit>()
         val finished = AtomicBoolean()
         val stage = AtomicReference("queued")
@@ -81,6 +82,7 @@ class KokoroSession internal constructor(
     class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?,
         internal var profile: GeneratorProfile, internal val deviceTest: Boolean,
     ) {
+        internal var voice: KokoroVoiceSpec? = null
         internal var optimizedReading = !deviceTest
         internal var measureFixture = false
         internal var emittedPcm = false
@@ -128,7 +130,7 @@ class KokoroSession internal constructor(
         }
     }
 
-    private class Worker(val process: Process, val voice: String) {
+    private class Worker(val process: Process, val key: String, val switchable: Boolean) {
         @Volatile var evidence: ((String) -> Unit)? = null
         val renderer = AtomicReference<String?>(null)
         @Volatile var openClLoadFailed = false
@@ -182,21 +184,45 @@ class KokoroSession internal constructor(
             if (request.deviceTest) bound?.let { retire(it, "device test complete") }
             bound?.evidence = null
             bound = null
-            worker?.takeIf { it.process.isAlive && !it.retiring.get() }?.let { idleWorker ->
-                idleRetirement = deadlines.schedule({
-                    synchronized(lock) {
-                        if (!closed && active == null && worker === idleWorker) {
-                            retire(idleWorker, "idle memory reclamation")
-                        }
-                    }
-                }, idleTimeoutMs, TimeUnit.MILLISECONDS)
+            scheduleIdleRetirement()
+        }
+    }
+
+    // Called under lock for both used and never-used workers.
+    private fun scheduleIdleRetirement() {
+        if (closed || active != null) return
+        val idleWorker = worker?.takeIf { it.process.isAlive && !it.retiring.get() } ?: return
+        idleRetirement?.cancel(false)
+        idleRetirement = deadlines.schedule({
+            synchronized(lock) {
+                if (!closed && active == null && worker === idleWorker) {
+                    retire(idleWorker, "idle memory reclamation")
+                }
             }
+        }, idleTimeoutMs, TimeUnit.MILLISECONDS)
+    }
+
+    /** Start before the first utterance without occupying the synthesis slot.
+     * Whichever path claims startup first owns the only process launch. */
+    internal suspend fun preload(mode: KokoroWorkerMode, profile: GeneratorProfile, hint: KokoroVoiceSpec) {
+        val attempt = synchronized(lock) {
+            if (closed || active != null || pendingStartup != null || worker != null) return
+            val request = Request(ids.incrementAndGet(), mode, null, profile, false)
+            Startup(request, preload = true).also { pendingStartup = it }
+        }
+        try {
+            launchWorker(attempt, hint.localPath, hint.phonemizerVoice, GpuPriority.LOW)
+        } finally {
+            synchronized(lock) { scheduleIdleRetirement() }
         }
     }
 
     /** Free the warm model when Android reports pressure and no request owns it. */
     fun releaseIdleWorker(reason: String) = synchronized(lock) {
-        if (!closed && active == null) worker?.let { retire(it, reason) }
+        if (!closed && active == null) {
+            pendingStartup?.takeIf { it.preload }?.let { abortStartup(it, IOException(reason)) }
+            worker?.let { retire(it, reason) }
+        }
         Unit
     }
 
@@ -205,6 +231,19 @@ class KokoroSession internal constructor(
         priority: GpuPriority = GpuPriority.LOW,
     ) {
         if (request.cancelled.get()) return
+        // beginRequest prevents any later preload. Join an earlier one, then
+        // recheck the host, profile, installation and worker liveness below.
+        val early = synchronized(lock) { pendingStartup?.takeIf { it.preload } }
+        if (early != null) {
+            try {
+                early.result.await()
+            } catch (failure: Exception) {
+                if (request.cancelled.get()) return
+                if (failure is CancellationException || failure is StartupDeadlineException) throw failure
+                // A failed speculative launch must not poison normal startup.
+                if (diagnosticsEnabled) Log.i(TAG, "Preload failed, retrying on demand")
+            }
+        }
         val attempt = synchronized(lock) {
             check(active === request && !closed)
             if (request.cancelled.get()) return
@@ -213,6 +252,13 @@ class KokoroSession internal constructor(
             )
             Startup(request).also { pendingStartup = it }
         }
+        launchWorker(attempt, voicePackPath, phonemizerVoice, priority)
+    }
+
+    private suspend fun launchWorker(
+        attempt: Startup, voicePackPath: String, phonemizerVoice: String, priority: GpuPriority,
+    ) {
+        val request = attempt.request
         val deadline = try {
             deadlines.schedule({
                 val error = StartupDeadlineException(
@@ -254,7 +300,7 @@ class KokoroSession internal constructor(
 
     private fun abortStartup(attempt: Startup, error: Throwable): Boolean = synchronized(lock) {
         if (!attempt.finished.compareAndSet(false, true)) return@synchronized false
-        if (active === attempt.request) bound?.let { retire(it, "startup aborted: ${attempt.stage.get()}") }
+        attempt.target?.let { retire(it, "startup aborted: ${attempt.stage.get()}") }
         attempt.result.completeExceptionally(error)
         true
     }
@@ -273,19 +319,28 @@ class KokoroSession internal constructor(
         fun aborted() = request.cancelled.get() || attempt.finished.get()
         if (aborted()) return
         startupStage(attempt, "voice_files")
-        // A repaired file must not reuse a worker holding the old contents.
-        val voiceKey = "${request.mode.id}|${request.profile.id}|${request.deviceTest}|${request.measureFixture}|${request.optimizedReading}|$voicePackPath|$phonemizerVoice|" +
-            "${File(cwd, voicePackPath).lastModified()}|" +
-            "${File(cwd, "weights/model.fp16.bin").lastModified()}|${priority.setting}"
+        // Only installed manifest voices use SAYV. Calibration, fallback
+        // and standalone callers retain the fixed-voice protocol and key.
+        val voice = if (request.optimizedReading && !request.deviceTest) {
+            KokoroVoices.all.firstOrNull { it.localPath == voicePackPath && it.phonemizerVoice == phonemizerVoice }
+        } else null
+        request.voice = voice
+        val selection = if (voice != null) "sayv" else
+            "$voicePackPath|$phonemizerVoice|${File(cwd, voicePackPath).lastModified()}"
+        val key = "${request.mode.id}|${request.profile.id}|${request.deviceTest}|${request.measureFixture}|" +
+            "${request.optimizedReading}|$selection|${VerifiedFile.revision}|${priority.setting}|" +
+            File(cwd, "weights/model.fp16.bin").lastModified()
         val previous = synchronized(lock) {
-            check(active === request && !closed)
+            check((attempt.preload || active === request) && !closed)
             worker
         }
         if (aborted()) return
-        if (previous != null && previous.voice == voiceKey &&
+        if (previous != null && previous.key == key &&
             previous.process.isAlive && !previous.retiring.get()) {
             synchronized(lock) {
-                if (active === request && !closed && !aborted()) bound = previous
+                if (active !== request || closed || aborted()) return
+                attempt.target = previous
+                bound = previous
             }
             if (aborted()) return
             previous.evidence = request.evidence
@@ -348,14 +403,18 @@ class KokoroSession internal constructor(
         request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} launch=true")
         val factory = if (request.mode == KokoroWorkerMode.ANDROID_SERVICE)
             serviceProcessFactory ?: throw IOException("Android service factory is unavailable") else processFactory
-        val started = Worker(factory(builder), voiceKey).also {
+        val started = Worker(factory(builder), key, voice != null).also {
             it.evidence = request.evidence
         }
         val accepted = synchronized(lock) {
             // Track even a late launch, so a replacement cannot overlap it.
             worker = started
-            if (active !== request || closed || aborted()) false
-            else { bound = started; true }
+            if ((!attempt.preload && active !== request) || closed || aborted()) false
+            else {
+                attempt.target = started
+                if (!attempt.preload) bound = started
+                true
+            }
         }
         if (!accepted) {
             retire(started, "cancelled or expired during process creation")
@@ -433,7 +492,7 @@ class KokoroSession internal constructor(
             current.debugTiming.set(timing)
             current.debugCommandId.set(commandId)
             // Same lock + FIFO writer: CANCEL cannot overtake its SAY.
-            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch))
+            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch, request.voice))
             current
         }
         var totalSamples = 0
@@ -504,7 +563,7 @@ class KokoroSession internal constructor(
     fun requestCancel(request: Request) = synchronized(lock) {
         request.cancelled.set(true)
         if (active !== request || closed) return@synchronized
-        pendingStartup?.takeIf { it.request === request }?.let {
+        pendingStartup?.takeIf { it.request === request || it.preload }?.let {
             abortStartup(it, IOException("Startup cancelled by Android onStop"))
         }
         val target = bound ?: return@synchronized
@@ -584,6 +643,8 @@ class KokoroSession internal constructor(
                         }
                         if (line.startsWith("ready.")) {
                             if (line.split(' ').none { it == "protocol=3" }) throw IOException("Stale native runtime: protocol v3 required")
+                            if (target.switchable && "sayv=1" !in line.split(' '))
+                                throw IOException("Stale native runtime: voice switching unavailable")
                             if (diagnosticsEnabled) {
                                 // Report the binary's own build marker, not just
                                 // the Kotlin app version, to expose stale staging.

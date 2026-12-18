@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0 protocol=3\n");
+    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0.1 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -201,8 +201,7 @@ int main(int argc, char** argv) {
     bool device_info_mode = false;  // --device-info: OpenCL renderer probe for the app UI
     std::string voice = "en-us";
     // Style-embedding voice pack. Defaults to the bundled af_heart; the app
-    // passes --voicepack assets/voices/<name>.bin to switch among downloaded
-    // voices (the 82M model is shared across all 54 voices).
+    // passes the initial pack here. SAYV may change it between utterances.
     std::string voicepack = "assets/voice_pack_af_heart.bin";
 
     SamplerConfig sampler_config;
@@ -301,7 +300,9 @@ int main(int argc, char** argv) {
     const char* nnopt_weights_meta = "weights/model.meta.json";
 #endif
     startup_marker("weights_load_begin");
-    if (!weights.load(nnopt_weights_bin, nnopt_weights_meta, cl_ctx.context())) {
+    const char* optimization = std::getenv("NNOPT_OPTIMIZE");
+    const bool ordered_upload = serve_stream_mode && optimization && !std::strcmp(optimization, "1");
+    if (!weights.load(nnopt_weights_bin, nnopt_weights_meta, cl_ctx.context(), ordered_upload)) {
         NNOPT_ERROR_FMT("weights load failed: %s", nnopt_weights_bin);
         return 1;
     }
@@ -529,7 +530,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
                 p.precise() ? "precise" : p.texture() ? "texture" : "reference");
         }
-        std::fprintf(stderr, "ready. protocol=3 build=1.0\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.1 sayv=1\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;
@@ -553,6 +554,25 @@ int main(int argc, char** argv) {
                              (unsigned long long)command.id, status);
                 std::fflush(stderr);
             };
+            // Only this thread touches the pack and eSpeak. Switch once per
+            // command, before splitting text or producing any audio. A failed
+            // language change can leave global eSpeak state indeterminate.
+            if (nnopt_tts_cancelled()) { finish("CANCELLED"); continue; }
+            if (!command.voice_id.empty()) {
+                const std::string path = "assets/voices/" + command.voice_id + ".bin";
+                if (path != voicepack || command.language != voice) {
+                    std::vector<float> next;
+                    if (!nnopt::read_bin(path, next) || next.size() != 510u * 256u ||
+                        (command.language != voice && !ph.select_voice(command.language))) {
+                        finish("ERROR");
+                        return 5;
+                    }
+                    vp.swap(next);
+                    voicepack = path;
+                    voice = command.language;
+                    startup_marker("switch_end", voice.c_str());
+                }
+            }
             std::deque<std::string> chunks;
             if (command.text.size() <= 400) chunks.push_back(command.text);
             else {

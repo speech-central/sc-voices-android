@@ -150,7 +150,8 @@ static inline size_t _nnopt_bytes_per_element(const std::string& dtype) {
 
 Weights::~Weights() {
     if (mapped_ != nullptr && mapped_ != MAP_FAILED) {
-        munmap(mapped_, mapped_size_);
+        if (heap_backed_) std::free(mapped_);
+        else munmap(mapped_, mapped_size_);
         mapped_ = nullptr;
     }
     if (mapped_fd_ >= 0) {
@@ -165,10 +166,14 @@ Weights::~Weights() {
     }
 }
 
-bool Weights::load(const std::string& bin_path, const std::string& meta_path, cl_context ctx) {
+// Eight MiB is page aligned on 4/16/64 KiB devices. Bound each request
+// so a client that just lists voices does not force a full model read.
+static constexpr size_t kReadAhead = 8u * 1024 * 1024;
+bool Weights::load(const std::string& bin_path, const std::string& meta_path, cl_context ctx, bool ordered) {
     // A worker binds one set of immutable weight and derived bias buffers.
     if (mapped_ || !tensors_.empty()) return false;
     ctx_ = ctx;
+    ordered_ = ordered;
     NNOPT_CHECKPOINT("weights: opening binary file");
 
     // Memory-map the weight file. Crucial on memory-constrained devices:
@@ -208,7 +213,11 @@ bool Weights::load(const std::string& bin_path, const std::string& meta_path, cl
             return false;
         }
         std::ifstream bin_file(bin_path, std::ios::binary);
-        bin_file.read(reinterpret_cast<char*>(mapped_), mapped_size_);
+        heap_backed_ = true;
+        if (!bin_file.read(reinterpret_cast<char*>(mapped_), mapped_size_)) return false;
+    } else if (ordered_) {
+        madvise(mapped_, mapped_size_, MADV_SEQUENTIAL);
+        madvise(mapped_, std::min(kReadAhead, mapped_size_), MADV_WILLNEED);
     } else {
         // Tensor reads are sparse and order-independent — tell the kernel.
         madvise(mapped_, mapped_size_, MADV_RANDOM);
@@ -355,7 +364,7 @@ cl_mem Weights::get_buffer(const std::string& key, bool optional) {
 
     // Lazy creation: first access creates the GPU buffer
     if (ctx_ == nullptr) return nullptr;
-    if (meta.offset + meta.size_bytes > mapped_size_) {
+    if (meta.offset > mapped_size_ || meta.size_bytes > mapped_size_ - meta.offset) {
         std::cerr << "Warning: tensor " << key << " exceeds file bounds" << std::endl;
         return nullptr;
     }
@@ -396,12 +405,28 @@ cl_mem Weights::get_buffer(const std::string& key, bool optional) {
 }
 
 bool Weights::pre_allocate_all() {
-    // Walk the tensor metadata in any order and force-create the GPU buffer
-    // for each. Skips tensors whose buffer is already created (some code
-    // paths warm a few specific weights before this is called).
+    // Preserve the original traversal for calibration and fallback workers.
     size_t created = 0, skipped_present = 0, bytes = 0;
     auto t0 = std::chrono::steady_clock::now();
-    for (auto& kv : tensors_) {
+    std::vector<decltype(tensors_)::value_type*> order;
+    order.reserve(tensors_.size());
+    for (auto& entry : tensors_) order.push_back(&entry);
+    if (ordered_) {
+        std::sort(order.begin(), order.end(), [](const auto* a, const auto* b) {
+            return a->second.offset < b->second.offset;
+        });
+    }
+    size_t next = kReadAhead;
+    for (auto* entry : order) {
+        auto& kv = *entry;
+        const auto& meta = kv.second;
+        if (meta.offset > mapped_size_ || meta.size_bytes > mapped_size_ - meta.offset) return false;
+        if (ordered_ && !heap_backed_) {
+            while (next < mapped_size_ && meta.offset + meta.size_bytes >= next - kReadAhead / 2) {
+                madvise(mapped_ + next, std::min(kReadAhead, mapped_size_ - next), MADV_WILLNEED);
+                next += kReadAhead;
+            }
+        }
         if (kv.second.buffer != nullptr) { skipped_present++; bytes += kv.second.size_bytes; continue; }
         // optional=true: pre-alloc never logs "missing" — missing keys would
         // only happen if the meta is corrupt, which load() would have caught.

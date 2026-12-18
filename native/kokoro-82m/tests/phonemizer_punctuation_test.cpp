@@ -81,6 +81,16 @@ int main(int argc, char** argv) {
         std::string long_text;
         for (int i = 0; i < 200; ++i) long_text += "ordinary words ";
         expect(long_text + "finished?", {6});
+        const auto original = ph.phonemize("After a long walk through the garden.");
+        for (const auto* language : {"en-us", "en-gb", "es", "fr", "hi", "it", "pt-BR"}) {
+            require(ph.select_voice(language), std::string("switch to ") + language);
+            const auto ids = ph.phonemize("Radio.");
+            require(ids.size() > 3, std::string("phonemize after switch to ") + language);
+        }
+        require(ph.select_voice(voice), "return to initial voice");
+        require(espeak_GetCurrentVoice() && espeak_GetCurrentVoice()->identifier &&
+                expected == espeak_GetCurrentVoice()->identifier, "restore initial language");
+        require(original == ph.phonemize("After a long walk through the garden."), "restore initial IDs");
         std::cout << voice << ": punctuation integration checks passed\n";
     }
 }

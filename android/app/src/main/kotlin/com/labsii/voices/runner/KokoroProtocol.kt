@@ -32,13 +32,16 @@ internal object KokoroProtocol {
     data class End(override val id: Long, val status: String) : Event
     data class Header(val id: Long, val samples: Int, val rate: Int)
 
-    fun say(id: Long, rate: Float, text: String, pitch: Float = 1f): String {
+    fun say(id: Long, rate: Float, text: String, pitch: Float = 1f, voice: KokoroVoiceSpec? = null): String {
         require(id > 0)
         val clean = text.replace(Regex("[\\r\\n\\u0000]+"), " ").trim()
         require(clean.isNotEmpty() && clean.toByteArray(Charsets.UTF_8).size <= 12_000)
         val speed = KokoroRate.requested(rate)
         val adjustedPitch = KokoroPitch.effective(pitch)
-        return "SAY %d %.3f %s %s".format(Locale.ROOT, id, speed, adjustedPitch.toString(), clean)
+        val header = "%d %.3f %s".format(Locale.ROOT, id, speed, adjustedPitch.toString())
+        if (voice == null) return "SAY $header $clean"
+        require(voice in KokoroVoices.all)
+        return "SAYV $header ${voice.id} ${voice.phonemizerVoice} $clean"
     }
 
     fun audioHeader(line: String): Header {

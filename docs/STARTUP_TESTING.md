@@ -1,4 +1,8 @@
-# Startup and British-voice checks — 0.6.31 (48)
+# Startup and voice switching in 1.0.1
+
+See [the candidate checks](../TEST_FIRST.md) for the current tablet test. The debug worker announces `protocol=3 build=1.0.1 sayv=1`. During ordinary reading, each `SAYV` frame includes the voice ID and language before the text. Voice changes run on the synthesis thread and preserve the current GPU route. Debug records include `switch_end` for a completed pack change. The notes below describe the older fixed-voice worker.
+
+## Historical startup and British-voice checks — 0.6.31 (48)
 
 This build fixes an identified startup timeout gap and adds diagnostics. The
 cause of the device-specific British-voice stall is not yet established.

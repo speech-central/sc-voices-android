@@ -226,6 +226,22 @@ Phonemizer::~Phonemizer() {
     if (ready_) espeak_Terminate();
 }
 
+bool Phonemizer::select_voice(const std::string& voice) {
+    // The downloaded British voice is named "en". "en-gb" is its language
+    // tag, which eSpeak NG 1.52's name-based lookup does not resolve.
+    const char* espeak_voice = voice == "en-gb" ? "en" : voice.c_str();
+    startup_marker("espeak_voice_begin", espeak_voice);
+    if (espeak_SetVoiceByName(espeak_voice) != EE_OK) {
+        std::fprintf(stderr, "FATAL Phonemizer: espeak voice '%s' not found.\n",
+                     voice.c_str());
+        return false;
+    }
+
+    const auto* selected = espeak_GetCurrentVoice();
+    startup_marker("espeak_voice_end", selected && selected->identifier ? selected->identifier : "unknown");
+    return true;
+}
+
 bool Phonemizer::init(const std::string& espeak_data_parent,
                       const std::string& vocab_tsv,
                       const std::string& voice) {
@@ -240,19 +256,10 @@ bool Phonemizer::init(const std::string& espeak_data_parent,
                      espeak_data_parent.c_str());
         return false;
     }
-    // The downloaded British voice is named "en". "en-gb" is its language
-    // tag, which eSpeak NG 1.52's name-based lookup does not resolve.
-    const char* espeak_voice = voice == "en-gb" ? "en" : voice.c_str();
-    startup_marker("espeak_voice_begin", espeak_voice);
-    if (espeak_SetVoiceByName(espeak_voice) != EE_OK) {
-        std::fprintf(stderr, "FATAL Phonemizer: espeak voice '%s' not found.\n",
-                     voice.c_str());
+    if (!select_voice(voice)) {
         espeak_Terminate();
         return false;
     }
-
-    const auto* selected = espeak_GetCurrentVoice();
-    startup_marker("espeak_voice_end", selected && selected->identifier ? selected->identifier : "unknown");
     startup_marker("vocab_begin");
     std::ifstream in(vocab_tsv);
     if (!in) {

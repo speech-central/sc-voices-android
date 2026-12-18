@@ -14,6 +14,8 @@ import android.content.Intent
 import android.speech.tts.TextToSpeech
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineScope
@@ -166,7 +168,7 @@ class KokoroModelManager private constructor(private val context: Context) {
     private fun extractBundledRuntimeFiles() {
         root.mkdirs()
         if (bundledRuntimeReady(context)) return
-        File(root, RUNTIME_MARKER).delete()
+        if (File(root, RUNTIME_MARKER).delete()) VerifiedFile.changed()
         for (relative in BUNDLED_FILES) {
             val destination = File(root, relative)
             destination.parentFile?.mkdirs()
@@ -210,10 +212,11 @@ class KokoroModelManager private constructor(private val context: Context) {
                 if (!destination.delete()) {
                     throw problem(R.string.file_error, destination.name)
                 }
+                VerifiedFile.changed()
                 completed -= spec.sizeBytes
                 ensureFreeSpace(spec.sizeBytes)
             }
-            if (destination.exists()) destination.delete()
+            if (destination.exists() && destination.delete()) VerifiedFile.changed()
             completed = downloadOne(spec, completed, allowMetered, total)
         }
     }
@@ -346,7 +349,7 @@ class KokoroModelManager private constructor(private val context: Context) {
         private const val ASSET_ROOT = "kokoro"
         private const val VOICE_DIRECTORY = "assets/voices/"
         private const val RUNTIME_MARKER = ".bundled_runtime_v1"
-        private const val RUNTIME_VERSION = "1.0-protocol3"
+        private const val RUNTIME_VERSION = "1.0.1-protocol3"
         private const val BUFFER_BYTES = 256 * 1024
         private const val PROGRESS_STEP_BYTES = 1024 * 1024
         private const val MIN_FREE_SPACE_BYTES = 32L * 1024L * 1024L
@@ -423,6 +426,25 @@ class KokoroModelManager private constructor(private val context: Context) {
         }
 
         fun runtimeDir(context: Context): File = File(context.filesDir, "kokoro")
+
+        // Start warming a small, bounded prefix on an IO thread while
+        // settings and the worker host are being resolved. No full hash,
+        // process launch or UI-thread read. Native upload continues in order.
+        internal suspend fun beginReadAhead(context: Context) {
+            val model = BASE_DOWNLOADS.first()
+            val file = File(runtimeDir(context), model.localPath)
+            if (!VerifiedFile.isVerified(file, model.sizeBytes, model.sha256)) return
+            val buffer = ByteArray(BUFFER_BYTES)
+            file.inputStream().use { input ->
+                var remaining = 8 * 1024 * 1024
+                while (remaining > 0) {
+                    currentCoroutineContext().ensureActive()
+                    val n = input.read(buffer, 0, minOf(buffer.size, remaining))
+                    if (n <= 0) return
+                    remaining -= n
+                }
+            }
+        }
 
         // Android can bind directly after an APK update, before either activity runs.
         // Refresh only the small APK assets. Never download or hash weights on discovery.

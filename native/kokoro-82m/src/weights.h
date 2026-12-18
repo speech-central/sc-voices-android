@@ -15,7 +15,7 @@ class Weights {
 public:
     LstmBiasCache lstm_bias;
 
-    bool load(const std::string& bin_path, const std::string& meta_path, cl_context ctx);
+    bool load(const std::string& bin_path, const std::string& meta_path, cl_context ctx, bool ordered = false);
 
     // Check if a tensor key exists in the weight file
     bool has_tensor(const std::string& key) const;
@@ -82,6 +82,8 @@ private:
     //      to copy file bytes into the heap.
     uint8_t* mapped_ = nullptr;
     size_t mapped_size_ = 0;
+    bool heap_backed_ = false;
+    bool ordered_ = false;
     int mapped_fd_ = -1;
 
     struct TensorMeta {

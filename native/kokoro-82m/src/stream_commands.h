@@ -16,7 +16,7 @@
 #include <thread>
 #include <unistd.h>
 
-struct TtsCommand { uint64_t id = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text; };
+struct TtsCommand { uint64_t id = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text, voice_id, language; };
 
 inline bool tts_parse_id(const std::string& text, uint64_t& id) {
     const auto r = std::from_chars(text.data(), text.data() + text.size(), id);
@@ -27,7 +27,21 @@ inline bool tts_parse_say(const std::string& line, TtsCommand& out) {
     out = TtsCommand{};
     std::istringstream input(line);
     std::string verb, id, rate, pitch;
-    if (!(input >> verb >> id >> rate >> pitch) || verb != "SAY" || !tts_parse_id(id, out.id)) return false;
+    if (!(input >> verb >> id >> rate >> pitch) || (verb != "SAY" && verb != "SAYV") ||
+        !tts_parse_id(id, out.id)) return false;
+    // The Android caller uses only installed manifest entries. Accept an ID,
+    // never a file path, and enforce its matching pronunciation language.
+    if (verb == "SAYV") {
+        if (!(input >> out.voice_id >> out.language)) return false;
+        const auto& v = out.voice_id;
+        if (v.size() < 4 || v.size() > 64 || (v[1] != 'm' && v[1] != 'f') || v[2] != '_' ||
+            v.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789_", 3) != std::string::npos)
+            return false;
+        const char* expected = v[0]=='a' ? "en-us" : v[0]=='b' ? "en-gb" :
+            v[0]=='e' ? "es" : v[0]=='f' ? "fr" : v[0]=='h' ? "hi" :
+            v[0]=='i' ? "it" : v[0]=='p' ? "pt-BR" : "";
+        if (out.language != expected) return false;
+    }
     char* end = nullptr;
     const float speed = std::strtof(rate.c_str(), &end);
     if (!end || end == rate.c_str() || *end || !std::isfinite(speed)) return false;

@@ -5,9 +5,16 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 
 /** Integrity receipts for app-private, atomically installed immutable files. */
 internal object VerifiedFile {
+    // Files are shared by the installer and TTS facade in this process.
+    // Invalidate both the discovery snapshot and any worker with old buffers.
+    private val changes = AtomicLong()
+    val revision: Long get() = changes.get()
+    fun changed() { changes.incrementAndGet() }
+
     private fun receipt(file: File) = File(file.parentFile, file.name + ".verified")
     private fun stamp(file: File, sha256: String) = "$sha256:${file.length()}:${file.lastModified()}"
 
@@ -40,5 +47,6 @@ internal object VerifiedFile {
         val temp = File(destination.parentFile, destination.name + ".tmp")
         FileOutputStream(temp).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
         if (!temp.renameTo(destination)) throw IOException("Could not install ${destination.name}")
+        changed()
     }
 }

@@ -6,6 +6,8 @@
 package com.labsii.voices.system
 
 import android.content.Context
+import android.os.SystemClock
+import com.labsii.voices.runner.VerifiedFile
 import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.KokoroVoiceSpec
 import com.labsii.voices.runner.KokoroVoices
@@ -26,7 +28,24 @@ internal data class InstalledKokoroVoice(
 internal class InstalledKokoroVoiceCatalog(private val context: Context) {
     init { KokoroModelManager.refreshForDiscovery(context) }
 
-    fun installed(): List<InstalledKokoroVoice> =
+    private var revision = -1L
+    private var scannedAt = 0L
+    private var snapshot = emptyList<InstalledKokoroVoice>()
+
+    // Binder queries arrive in bursts. Install/repair invalidates immediately.
+    // Periodically recheck files even if the installer has not run.
+    @Synchronized fun installed(): List<InstalledKokoroVoice> {
+        val current = VerifiedFile.revision
+        val now = SystemClock.elapsedRealtime()
+        if (current != revision || now - scannedAt >= 5_000L) {
+            snapshot = scan()
+            revision = current
+            scannedAt = now
+        }
+        return snapshot
+    }
+
+    private fun scan(): List<InstalledKokoroVoice> =
         if (KokoroModelManager.isRuntimeReady(context)) {
             val ready = KokoroVoices.all.map { it.locale.language }.distinct().filter { KokoroModelManager.hasPronunciation(context,it) }
             KokoroVoices.all

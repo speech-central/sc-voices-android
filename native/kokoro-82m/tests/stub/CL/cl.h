@@ -44,3 +44,12 @@ cl_int clGetProgramBuildInfo(cl_program,cl_device_id,cl_program_build_info,size_
 cl_program clCreateProgramWithSource(cl_context,cl_uint,const char**,const size_t*,cl_int*);
 cl_int clBuildProgram(cl_program,cl_uint,const cl_device_id*,const char*,void (*)(cl_program,void*),void*);
 }
+
+using cl_context_info=unsigned;
+using cl_command_queue_properties=uint64_t;
+constexpr int CL_MEM_READ_ONLY=4, CL_MEM_COPY_HOST_PTR=32, CL_CONTEXT_DEVICES=0x1081;
+extern "C" {
+cl_int clGetContextInfo(cl_context,cl_context_info,size_t,void*,size_t*);
+cl_command_queue clCreateCommandQueue(cl_context,cl_device_id,cl_command_queue_properties,cl_int*);
+cl_int clReleaseCommandQueue(cl_command_queue);
+}

@@ -11,8 +11,20 @@ extern "C" cl_int CL_API_CALL clReleaseMemObject(cl_mem m) { ++releases; delete 
 
 int main() {
     TtsCommand command;
+    for (const auto* selection : {"af_heart en-us", "bf_alice en-gb", "em_alex es",
+                                  "hf_alpha hi", "if_sara it", "pf_dora pt-BR", "ff_siwis fr"}) {
+        assert(tts_parse_say(std::string("SAYV 7 3 0.9 ") + selection + " A new voice.", command));
+        assert(command.voice_id + " " + command.language == selection);
+        assert(command.text == "A new voice." && command.model_rate == 2.f &&
+               command.time_ratio == 2.0/3 && command.pitch == 0.9f);
+    }
+    for (const auto* bad : {"../heart en-us", "af_../heart en-us", "af_a.bin en-us",
+                            "af_heart en-gb", "af_heart xx", "bf_alice en-us", "x x", "af_ en-us"})
+        assert(!tts_parse_say(std::string("SAYV 2 1 1 ") + bad + " Hello", command));
+    assert(!tts_parse_say("SAYV 2 1 1 af_heart en-us", command));
+    assert(tts_parse_say("SAYV 2 1 1 af_heart en-us Hello", command));
     assert(tts_parse_say("SAY 1 1.25 0.76 A regular sentence.", command));
-    
+    assert(command.voice_id.empty() && command.language.empty());
     assert(command.id == 1 && command.model_rate == 1.25f && command.time_ratio == 1.0 && command.pitch == 0.76f && command.text == "A regular sentence.");
     assert(tts_parse_say("SAY 2 3 1 Fast.", command) && command.model_rate == 2.f && command.time_ratio == 2.0/3);
     assert(tts_parse_say("SAY 3 12 1 Faster.", command) && command.model_rate == 2.f && command.time_ratio == 1.0/3);

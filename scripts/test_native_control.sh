@@ -8,3 +8,7 @@ trap 'rm -rf "$test_dir"' EXIT
     -I"$include_dir" -I"$project_dir/native/kokoro-82m/src" \
     "$project_dir/native/kokoro-82m/tests/control_test.cpp" -o "$test_dir/control_test"
 "$test_dir/control_test"
+"${CXX:-c++}" -std=c++17 -pthread -I"$include_dir" -I"$project_dir/native/kokoro-82m/src" \
+    "$project_dir/native/kokoro-82m/tests/startup_weights_test.cpp" \
+    "$project_dir/native/kokoro-82m/src/weights.cpp" -o "$test_dir/test_weights"
+NNOPT_VERIFY_WEIGHTS=0 "$test_dir/test_weights" "$test_dir"

@@ -31,6 +31,10 @@ import com.labsii.voices.settings.SettingsSnapshot
 import com.labsii.voices.runner.GeneratorProfile
 import com.labsii.voices.runner.HeartFixture
 import com.labsii.voices.runner.KokoroTestCapture
+import com.labsii.voices.runner.KokoroVoices
+import com.labsii.voices.runner.KokoroVoiceSpec
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -69,16 +73,50 @@ class AdrenoTtsService : TextToSpeechService() {
     @Volatile private var activeRequest: KokoroSession.Request? = null
 
     override fun onCreate() {
-        // TextToSpeechService.onCreate() synchronously calls onLoadLanguage().
-        catalog = InstalledKokoroVoiceCatalog(applicationContext)
-        settings = AppSettings(applicationContext)
-        defaultVoiceId = runCatching {
-            runBlocking(Dispatchers.IO) { settings.snapshot().also { readingSettings = it }.defaultVoiceId }
-        }.getOrDefault(AppSettings.DEFAULT_VOICE_ID)
+        val app = applicationContext
+        // The compatibility probe owns its worker and must run unmodified.
+        val eager = !KokoroTestCapture.inProgress()
+        if (eager) serviceScope.launch {
+            try {
+                KokoroModelManager.beginReadAhead(app)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // File advice is optional. Normal startup checks the installation.
+            }
+        }
+        settings = AppSettings(app)
+        session = KokoroSession(app, diagnosticsEnabled = BuildConfig.DEBUG)
+        val initial = serviceScope.async {
+            runCatching { settings.snapshot() }.getOrDefault(SettingsSnapshot())
+        }
+        if (eager) serviceScope.launch {
+            try {
+                KokoroModelManager.refreshForDiscovery(app)
+                if (!KokoroModelManager.isRuntimeReady(app)) return@launch
+                val saved = initial.await()
+                // Pick a verified initial pack independently of Binder discovery.
+                // The first real command can already request a different voice.
+                fun usable(v: KokoroVoiceSpec) =
+                    KokoroModelManager.isVoiceInstalled(app, v) &&
+                        KokoroModelManager.hasPronunciation(app, v.locale.language)
+                val hint = KokoroVoices.all.firstOrNull { it.id == saved.defaultVoiceId && usable(it) }
+                    ?: KokoroVoices.all.firstOrNull(::usable) ?: return@launch
+                session.preload(saved.workerMode, saved.generator.effective, hint)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (BuildConfig.DEBUG) Log.w(TAG, "Preload unavailable", failure)
+            }
+        }
+        // super.onCreate() calls onLoadLanguage synchronously. Only discovery
+        // and the saved voice policy have to be ready here, never the GPU.
+        catalog = InstalledKokoroVoiceCatalog(app)
+        readingSettings = runBlocking { initial.await() }
+        defaultVoiceId = readingSettings.defaultVoiceId
         serviceScope.launch {
             settings.snapshots.collect { defaultVoiceId = it.defaultVoiceId; readingSettings = it }
         }
-        session = KokoroSession(applicationContext, diagnosticsEnabled = BuildConfig.DEBUG)
         powerManager = getSystemService(PowerManager::class.java)
         if (BuildConfig.DEBUG) Log.i(
             TAG,

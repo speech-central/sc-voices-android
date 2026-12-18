@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0** uses Android version code **106** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.1** uses Android version code **107** and the package ID `com.labsii.voices`.
 
 Pitch changes from 76% through 124% are applied directly to the predicted voice pitch. Requests from 60% to 150% are supported. Beyond the native range, the waveform processor applies the remaining pitch change. See the [pitch listening checks](docs/PITCH_TESTING.md).
 
@@ -67,6 +67,14 @@ TTS data is available.
 ## Compatibility mode
 
 Leave **Compatibility mode** on **Automatic** for normal reading. Setup tests real speech on the device. It keeps the standard generator when synthesis succeeds without evidence of that fault, and can select compatibility mode when it confirms a known generator fault. If speech still sounds distorted, choose **Change mode → Use compatibility mode**. Switching back to Automatic restores the tested choice. Selection of the private Android service remains automatic.
+
+## Startup and switching voices
+
+When Android creates the TTS service, the engine starts reading the installed model in the background. It checks the installation and saved host and generator settings, then preloads the worker. Reading uploads follow tensor offsets in the model file. A burst of Android discovery calls shares an installed voice list, invalidated on installation or repair. A client that only needs the list should call `TextToSpeech.shutdown()` promptly.
+
+A reading command identifies the voice and pronunciation language together. Changing the narrator loads the new voice pack on the worker thread. A language change also selects a new eSpeak voice. The worker keeps the model, GPU context and compiled programs across these requests. Host and generator changes, installation updates, failures, service destruction, memory pressure or two minutes of inactivity can still require a new worker.
+
+The automatic compatibility check and reference fallback use the original fixed-voice path. Short-interval rebinds can benefit from warm system caches. Measure starts after inactivity separately.
 
 ## GPU optimizations
 
@@ -144,7 +152,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0 RC**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.1 RC**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
