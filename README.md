@@ -2,10 +2,11 @@
 
 **Now available on Google Play — [Download SC Kokoro](https://play.google.com/store/apps/details?id=com.labsii.voices).**
 
-An Android system text-to-speech engine that runs Kokoro-82M through the
-OpenCL runtime from [a8nova/adreno-llms](https://github.com/a8nova/adreno-llms).
-The Android `TextToSpeechService` integration is based on the architecture of
-[VoxSherpa TTS](https://github.com/CodeBySonu95/VoxSherpa-TTS).
+SC Kokoro is an Android system text-to-speech engine. It runs the full Kokoro-82M
+model on your device’s GPU using the OpenCL runtime from
+[a8nova/adreno-llms](https://github.com/a8nova/adreno-llms).
+
+> In [our benchmark](https://www.reddit.com/r/tts/comments/1yn6z00/sc_kokoro_up_to_15x_realtime_generation_of_kokoro/), SC Kokoro generated more than two minutes of speech at **over 15× real time on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
 
 SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
@@ -236,12 +237,19 @@ scripts/              OpenCL build dependency setup
 
 ## Licensing
 
-The combined application is distributed under GPL-3.0-or-later because its
-system-engine integration is based on GPL-licensed VoxSherpa work. Material
-from adreno-llms and Kokoro retains its Apache-2.0 terms. eSpeak NG is
-GPL-3.0-or-later and includes separately licensed supporting data.
+SC Kokoro is distributed under [GPL-3.0-or-later](LICENSE). The native engine
+uses [eSpeak NG](https://github.com/espeak-ng/espeak-ng) (GPL-3.0-or-later)
+to convert text to phonemes and [Rubber Band](https://github.com/breakfastquay/rubberband)
+(GPL-2.0-or-later, used here under GPLv3) for pitch adjustment.
 
-See [`NOTICE`](NOTICE), [`LICENSE`](LICENSE), and [`LICENSES/`](LICENSES/).
+The original Android `TextToSpeechService` integration was based in part on
+the voice discovery and synthesis callback architecture of
+[VoxSherpa TTS](https://github.com/CodeBySonu95/VoxSherpa-TTS) (GPL-3.0-or-later).
+SC Kokoro does not include VoxSherpa’s neural inference engines.
+
+Material from adreno-llms and Kokoro retains its Apache-2.0 terms. Some
+eSpeak NG data files have separate licenses. See [`NOTICE`](NOTICE) for
+attributions and [`LICENSES/`](LICENSES/) for the license texts.
 
 ### Branding and trademarks
 
