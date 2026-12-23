@@ -26,6 +26,7 @@
 #include "tts_gpu_guard.h"
 #include "harmonic_job.h"
 #include "native_pitch.h"
+#include "speech_rate_gpu.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -62,7 +63,8 @@ extern "C" int op_alignment_gather_NCL(OpenCLContext&, cl_command_queue,
                                        int T_chars, int T_frames, int C);
 extern "C" int op_decoder(OpenCLContext&, Weights&, cl_command_queue,
                           cl_mem asr, cl_mem F0_pred, cl_mem N_pred, cl_mem ref_s_dec,
-                          int T_frames, std::vector<int16_t>& out_pcm_int16, HarmonicJob& source);
+                          int T_frames, int generator_frames,
+                          std::vector<int16_t>& out_pcm_int16, HarmonicJob& source);
 
 static cl_mem alloc_rw(OpenCLContext& cl_ctx, size_t bytes) {
     cl_int err = CL_SUCCESS;
@@ -179,38 +181,17 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
     for (int duration : pred_dur) if (duration < 1 || duration > 1000) return -1;
     NONG_TICK("op_predictor_durations_real");
     if (nnopt_tts_cancelled()) { for (cl_mem m : {ids_dev, ref_s_dev, bert_h, d_en, d_de}) owned.release(m); return -2; }
-    // Match Android/Sherpa semantics: 1.0 is normal, values above 1.0 speak
-    // faster. Scale the model's phoneme durations before the length regulator
-    // so rate changes retain Kokoro's generated pitch and timbre.
-    if (!std::isfinite(speaking_rate)) speaking_rate = 1.0f;
-    if (speaking_rate < 0.5f) speaking_rate = 0.5f;
-    if (speaking_rate > 2.0f) speaking_rate = 2.0f;
-    // Carry each rounding remainder forward. Independent rounding makes a
-    // rate request visibly inaccurate for short utterances with many one- or
-    // two-frame phonemes. This changes timing only; F0/pitch is untouched.
-    double duration_remainder = 0.0;
-    for (int& duration : pred_dur) {
-        const double scaled = (double)duration / speaking_rate + duration_remainder;
-        if (scaled <= 1.0) {
-            duration = 1;
-            duration_remainder = 0.0;
-        } else {
-            duration = (int)std::floor(scaled + 0.5);
-            duration_remainder = scaled - (double)duration;
-        }
-    }
+    const auto timing = speech_rate::schedule(pred_dur, speaking_rate,
+        speaking_rate > speech_rate::articulationRate && speech_rate::supported());
+    // The server retries an oversized request as two word-aligned units.
+    if (timing.decoder > speech_rate::frameLimit) return -3;
     {
         std::string s = "pred_dur: ";
         for (size_t i = 0; i < pred_dur.size(); ++i) { s += std::to_string(pred_dur[i]); s += " "; }
         NNOPT_CHECKPOINT(s.c_str());
     }
 
-    int64_t total_frames = 0;
-    for (int duration : pred_dur) total_frames += duration;
-    // Avoid reaching the generator's memory budget for unusually long/slow
-    // speech. The server retries as two word-aligned units, not truncated audio.
-    if (total_frames > 600) return -3;
-    nnopt_tts_stage("alignment_begin frames=%lld", (long long)total_frames);
+    nnopt_tts_stage("alignment_begin frames=%d", timing.decoder);
     std::vector<int> indices;
     int T_frames = op_alignment_make_indices(pred_dur, indices);
     synthesis::graph.frames = T_frames;
@@ -249,8 +230,17 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
         return -2;
     }
 
+    // Keep the full pitch contour for the decoder. Only the harmonic source
+    // needs a shorter copy, aligned to the waveform generator's time axis.
+    cl_mem harmonic_f0 = F0_out;
+    if (timing.compress()) {
+        harmonic_f0 = alloc_rw(cl_ctx, sz_t * 2 * timing.generator);
+        if (!speech_rate::retime(cl_ctx, queue, F0_out, harmonic_f0, timing, 1)) return -1;
+    }
     HarmonicJob source;
-    if (synthesis::plan.optimized() && source.prepare(queue, F0_out, weights, T_frames * 2, true)) {
+    const bool parallel = synthesis::plan.optimized();
+    if ((parallel || timing.compress()) &&
+        source.prepare(queue, harmonic_f0, weights, timing.generator * 2, parallel)) {
         NNOPT_ERROR("Early harmonic preparation failed");
         return -1;
     }
@@ -278,7 +268,7 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
     cl_mem ref_s_dec = ref_s_dev;
     nnopt_tts_stage("decoder_begin frames=%d", T_frames);
     int rc = op_decoder(cl_ctx, weights, queue, asr, F0_out, N_out, ref_s_dec,
-                        T_frames, out_pcm_int16, source);
+                        T_frames, timing.generator, out_pcm_int16, source);
     nnopt_tts_stage("decoder_end rc=%d", rc);
     NONG_TICK("op_decoder_total");
 

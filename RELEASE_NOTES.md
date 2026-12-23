@@ -1,3 +1,9 @@
+# SC Kokoro 1.0.2 (108) release candidate
+
+- Improves pronunciation at higher reading speeds by giving phonemes more time to form before waveform generation.
+- Keeps the existing timing through 1.35× and the existing pitch-preserving speed adjustment above 2×.
+- Keeps the full beginning and end of each utterance. There are no new settings or changes to voice selection.
+
 # SC Kokoro 1.0.1 (107)
 
 - Starts loading the installed model when Android creates the speech service.

@@ -32,6 +32,8 @@
 #include "model_config.h"
 #include "utils.h"
 #include "device_quirks.h"
+#include "speech_rate_gpu.h"
+#include "harmonic_job.h"
 
 #include <CL/cl.h>
 #include <algorithm>
@@ -51,7 +53,6 @@ extern "C" int prim_layernorm(OpenCLContext&, cl_command_queue,
 extern "C" int op_decoder_host(OpenCLContext&, Weights&, cl_command_queue,
                                 cl_mem, cl_mem, cl_mem, cl_mem,
                                 int, int, std::vector<int16_t>&);
-class HarmonicJob;
 extern "C" int op_decoder_gpu_fp32(OpenCLContext&, Weights&, cl_command_queue,
                                     cl_mem, cl_mem, cl_mem, cl_mem,
                                     int, int, std::vector<int16_t>&, HarmonicJob&);
@@ -2226,7 +2227,7 @@ extern "C" int op_decoder(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
                           cl_mem F0_pred,   // [T_frames]
                           cl_mem N_pred,    // [T_frames]
                           cl_mem ref_s_dec, // [256] (full ref_s; we use first 128)
-                          int T_frames,
+                          int T_frames, int generator_frames,
                           std::vector<int16_t>& out_pcm_int16, HarmonicJob& source) {
     ClOwnedBuffers owned;
     auto alloc_rw = [&](OpenCLContext& ctx, size_t bytes) {
@@ -2408,9 +2409,18 @@ extern "C" int op_decoder(OpenCLContext& cl_ctx, Weights& weights, cl_command_qu
             if (fg[0] == '1') {
                 DEC_TICK("post-decode setup before gpu_fp32 call");
                 TTS_DEC_CANCEL_POINT();
+                // Complete all decoder blocks at the pronunciation rate.
+                // Match the already prepared harmonic source before synthesis.
+                if (generator_frames < T_frames) {
+                    if (T_dec != 2 * T_frames || !source.prepared()) return -1;
+                    gT_e = 2 * generator_frames;
+                    gx_e = alloc_rw(cl_ctx, sizeof(nnopt_storage_t) * 512 * gT_e);
+                    if (!speech_rate::retime(cl_ctx, queue, x_enc, gx_e,
+                                              {T_frames, generator_frames}, 512)) return -1;
+                }
                 nnopt_tts_stage("generator_begin");
                 int rc = op_decoder_gpu_fp32(cl_ctx, weights, queue, gx_e, F0_pred, N_pred, ref_s_dec,
-                                              gT_e, T_frames, out_pcm_int16, source);
+                                              gT_e, generator_frames, out_pcm_int16, source);
                 nnopt_tts_stage("generator_end");
                 DEC_TICK("op_decoder_gpu_fp32 returned");
                 for (cl_mem m : {F0, N, asr_res, F0_up, N_up, F0N, x, x_enc}) if (m) owned.release(m);

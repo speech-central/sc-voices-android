@@ -27,6 +27,7 @@ cl_int clGetEventProfilingInfo(cl_event,cl_profiling_info,size_t,void*,size_t*);
 cl_int clFinish(cl_command_queue);
 cl_int clEnqueueFillBuffer(cl_command_queue,cl_mem,const void*,size_t,size_t,size_t,cl_uint,const cl_event*,cl_event*);
 cl_int clEnqueueReadBuffer(cl_command_queue,cl_mem,cl_bool,size_t,size_t,void*,cl_uint,const cl_event*,cl_event*);
+cl_int clEnqueueWriteBuffer(cl_command_queue,cl_mem,cl_bool,size_t,size_t,const void*,cl_uint,const cl_event*,cl_event*);
 cl_int clEnqueueNDRangeKernel(cl_command_queue,cl_kernel,cl_uint,const size_t*,const size_t*,const size_t*,cl_uint,const cl_event*,cl_event*);
 cl_int clReleaseKernel(cl_kernel);
 cl_int clReleaseMemObject(cl_mem);

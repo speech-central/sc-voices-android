@@ -187,7 +187,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0.1 protocol=3\n");
+    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0.2 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -530,7 +530,7 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
                 p.precise() ? "precise" : p.texture() ? "texture" : "reference");
         }
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.1 sayv=1\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.2 sayv=1\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;

@@ -9,6 +9,7 @@ bash scripts/test_native_control.sh
 bash scripts/test_native_diagnostics.sh
 bash scripts/test_dispatch.sh
 bash scripts/test_native_f0.sh
+bash scripts/test_speech_rate.sh
 "${CXX:-c++}" -std=c++17 -O2 native/kokoro-82m/tests/generator_dsp_test.cpp -o "$temp_dir/dsp"
 "$temp_dir/dsp"
 if [[ -n "${JNI_INCLUDE_DIR:-}" ]]; then

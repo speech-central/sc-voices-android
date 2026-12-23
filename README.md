@@ -12,7 +12,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.1** uses Android version code **107** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.2** uses Android version code **108** and the package ID `com.labsii.voices`.
 
 Pitch changes from 76% through 124% are applied directly to the predicted voice pitch. Requests from 60% to 150% are supported. Beyond the native range, the waveform processor applies the remaining pitch change. See the [pitch listening checks](docs/PITCH_TESTING.md).
 
@@ -35,7 +35,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for fixes and validation limits.
 - Automatic runtime selection: a failed compatibility test can retry in a private Android service. The working choice is saved.
 - A persistent native `--serve-stream` process for warm synthesis
 - Framed 16-bit PCM delivery to any Android TTS client
-- Speech rates from 0.5× to 6×: native Kokoro control through 2×, then pitch-preserving time compression of the 2× audio. Works for playback and file export.
+- Speech rates from 0.5× to 6× for playback and file export. Above 1.35×, the Android engine forms phonemes at 1.35× and shortens the pitch contour and decoder features together to match the requested timing up to 2×. For longer inputs that would exceed the decoder frame limit, it keeps the original timing path. Above 2×, pitch-preserving time compression applies to the 2× audio as before.
 - Request-scoped cooperative cancellation with a bounded worker-retirement fallback
 - Kokoro-82M C++/OpenCL source and kernels from adreno-llms
 - Build-time eSpeak NG phonemizer with restored clause-ending punctuation, and CLBlast integration
@@ -153,7 +153,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.1 RC**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.2 RC**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
