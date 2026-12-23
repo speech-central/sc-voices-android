@@ -29,19 +29,25 @@ internal object KokoroProtocol {
         }
     }
 
-    data class End(override val id: Long, val status: String) : Event
+    data class End(override val id: Long, val status: String, val applied: EnergyPreference = EnergyPreference.HIGH) : Event
     data class Header(val id: Long, val samples: Int, val rate: Int)
 
-    fun say(id: Long, rate: Float, text: String, pitch: Float = 1f, voice: KokoroVoiceSpec? = null): String {
+    fun say(
+        id: Long, rate: Float, text: String, pitch: Float = 1f, voice: KokoroVoiceSpec? = null,
+        energy: EnergyPreference = EnergyPreference.HIGH,
+    ): String {
         require(id > 0)
         val clean = text.replace(Regex("[\\r\\n\\u0000]+"), " ").trim()
         require(clean.isNotEmpty() && clean.toByteArray(Charsets.UTF_8).size <= 12_000)
         val speed = KokoroRate.requested(rate)
         val adjustedPitch = KokoroPitch.effective(pitch)
         val header = "%d %.3f %s".format(Locale.ROOT, id, speed, adjustedPitch.toString())
-        if (voice == null) return "SAY $header $clean"
+        val verb = if (voice == null) "SAY" else "SAYV"
+        val frame = if (energy == EnergyPreference.HIGH) "$verb $header" else
+            "${verb}E $header ${energy.code}"
+        if (voice == null) return "$frame $clean"
         require(voice in KokoroVoices.all)
-        return "SAYV $header ${voice.id} ${voice.phonemizerVoice} $clean"
+        return "$frame ${voice.id} ${voice.phonemizerVoice} $clean"
     }
 
     fun audioHeader(line: String): Header {
@@ -56,9 +62,15 @@ internal object KokoroProtocol {
 
     fun end(line: String): End {
         val parts = line.split(' ')
-        if (parts.size != 3 || parts[0] != "KOKORO_UTT_END") throw IOException("Invalid terminal frame")
+        if (parts.size !in 3..4 || parts[0] != "KOKORO_UTT_END") throw IOException("Invalid terminal frame")
         val id = parts[1].toLongOrNull() ?: throw IOException("Invalid terminal request ID")
         if (id <= 0 || parts[2] !in setOf("OK", "CANCELLED", "ERROR", "NONFINITE")) throw IOException("Invalid terminal status")
-        return End(id, parts[2])
+        val applied = when (parts.getOrNull(3)) {
+            null, "0" -> EnergyPreference.HIGH
+            "1" -> EnergyPreference.NORMAL
+            "2" -> EnergyPreference.LOW
+            else -> throw IOException("Invalid native energy status")
+        }
+        return End(id, parts[2], applied)
     }
 }

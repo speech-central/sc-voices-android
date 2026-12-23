@@ -1,6 +1,7 @@
 // Copyright 2026 Labsii Ltd. SPDX-License-Identifier: Apache-2.0
 #include "stream_commands.h"
 #include "cl_owned.h"
+#include "energy_hint.h"
 #include <cassert>
 #include <chrono>
 #include <iostream>
@@ -9,8 +10,49 @@ struct _cl_mem { int value; };
 int releases = 0;
 extern "C" cl_int CL_API_CALL clReleaseMemObject(cl_mem m) { ++releases; delete m; return CL_SUCCESS; }
 
+static cl_uint selected = EnergyHint::high;
+static bool reject = false;
+static cl_int CL_API_CALL set_hint(cl_context, cl_uint value) {
+    if (reject) return -1;
+    selected = value;
+    return CL_SUCCESS;
+}
+
+static void energy_test() {
+    int lookups = 0;
+    auto lookup = [&] { ++lookups; return &set_hint; };
+    EnergyHint hint;
+    assert(hint.begin(nullptr, 0, lookup) && !hint.changed() && lookups == 0);
+    assert(hint.begin(nullptr, 2, lookup) && selected == EnergyHint::low);
+    assert(hint.restore(nullptr) && selected == EnergyHint::high);
+    assert(hint.begin(nullptr, 1, lookup) && selected == EnergyHint::normal);
+    reject = true;
+    assert(!hint.restore(nullptr));
+    assert(!hint.begin(nullptr, 0, lookup)); // refuse to serve HIGH at the wrong level
+    reject = false;
+    assert(hint.begin(nullptr, 0, lookup) && selected == EnergyHint::high);
+    assert(lookups == 1);
+    reject = true;
+    assert(hint.begin(nullptr, 2, lookup) && !hint.changed() && selected == EnergyHint::high);
+    reject = false;
+    EnergyHint unsupported;
+    assert(unsupported.begin(nullptr, 2, []() -> EnergyHint::Setter { return nullptr; }));
+    assert(!unsupported.changed() && unsupported.restore(nullptr));
+}
+
 int main() {
     TtsCommand command;
+    energy_test();
+    assert(tts_parse_say("SAYVE 1 1 1 2 af_heart en-us Test.", command));
+    assert(command.energy == 2 && command.voice_id == "af_heart" && command.text == "Test.");
+    assert(tts_parse_say("SAYE 2 1 1 1 Fixed.", command));
+    assert(command.energy == 1 && command.voice_id.empty() && command.text == "Fixed.");
+    assert(tts_parse_say("SAY 3 1 1 @lab4:LOW literal text", command));
+    assert(command.energy == 0 && command.text == "@lab4:LOW literal text");
+    assert(!tts_parse_say("SAYVE 4 1 1 2 af_heart fr Wrong language.", command));
+    for (const char* invalid : {"0", "3", "-1", "LOW", "2.0"})
+        assert(!tts_parse_say(std::string("SAYE 5 1 1 ") + invalid + " Hello", command));
+
     for (const auto* selection : {"af_heart en-us", "bf_alice en-gb", "em_alex es",
                                   "hf_alpha hi", "if_sara it", "pf_dora pt-BR", "ff_siwis fr"}) {
         assert(tts_parse_say(std::string("SAYV 7 3 0.9 ") + selection + " A new voice.", command));

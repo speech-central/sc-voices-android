@@ -16,7 +16,7 @@
 #include <thread>
 #include <unistd.h>
 
-struct TtsCommand { uint64_t id = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text, voice_id, language; };
+struct TtsCommand { uint64_t id = 0; unsigned energy = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text, voice_id, language; };
 
 inline bool tts_parse_id(const std::string& text, uint64_t& id) {
     const auto r = std::from_chars(text.data(), text.data() + text.size(), id);
@@ -27,8 +27,15 @@ inline bool tts_parse_say(const std::string& line, TtsCommand& out) {
     out = TtsCommand{};
     std::istringstream input(line);
     std::string verb, id, rate, pitch;
-    if (!(input >> verb >> id >> rate >> pitch) || (verb != "SAY" && verb != "SAYV") ||
-        !tts_parse_id(id, out.id)) return false;
+    if (!(input >> verb >> id >> rate >> pitch) || !tts_parse_id(id, out.id)) return false;
+    // The optional field belongs to the frame, never to the spoken text.
+    if (verb == "SAYE" || verb == "SAYVE") {
+        std::string energy;
+        if (!(input >> energy) || (energy != "1" && energy != "2")) return false;
+        out.energy = energy[0] - '0';
+        verb.pop_back();
+    }
+    if (verb != "SAY" && verb != "SAYV") return false;
     // The Android caller uses only installed manifest entries. Accept an ID,
     // never a file path, and enforce its matching pronunciation language.
     if (verb == "SAYV") {

@@ -10,7 +10,7 @@ app = root / 'android/app'
 main = app / 'src/main'
 src = main / 'kotlin/com/labsii/voices'
 gradle = (app / 'build.gradle.kts').read_text()
-for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.2"', 'versionCode = 108',
+for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.3"', 'versionCode = 110',
                 'applicationIdSuffix = ".preview"', 'applicationIdSuffix = ".debug"',
                 'initWith(getByName("release"))', 'isMinifyEnabled = true'):
     assert setting in gradle, setting
@@ -32,10 +32,14 @@ for path in list(main.rglob('*.kt')) + list(main.rglob('*.java')):
 locales = list((main/'res').glob('values*/interface.xml'))
 assert len(locales) >= 6
 for path in locales:
-    body = ET.parse(path).findtext("string[@name='reading_body']", '')
-    assert body.count('Speech Central') >= 2, path
-    if path.parent.name == 'values':
-        assert 'funded entirely by revenue from Speech Central' in body
+    localized = {s.get("name"):s.text for s in ET.parse(path).findall("string")}
+    assert "Speech Central" in localized["reading_title"]
+    assert localized["reading_buffer"]
+    assert "Speech Central" in localized["reading_funding"]
+    assert re.search(r"20\s*%", localized["reading_energy"]) and localized["reading_energy"].endswith("*")
+    assert localized["reading_note"].startswith("*")
+    if path.parent.name == "values":
+        assert "funded entirely by Speech Central revenue" in localized["reading_funding"]
 assert 'funded entirely by revenue from Speech Central' in (root/'README.md').read_text()
 for activity in ('Main', 'Credits', 'VoiceSettings'):
     assert 'setSafeContent(' in (src/(activity+'Activity.kt')).read_text()

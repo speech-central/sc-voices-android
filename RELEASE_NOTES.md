@@ -1,4 +1,12 @@
-# SC Kokoro 1.0.2 (108) release candidate
+# SC Kokoro 1.0.3 (110) release candidate 2
+
+- Background readers can send an optional [buffer deadline](docs/ENERGY.md). The engine checks the available time, device state and measured synthesis speed before each sentence.
+- LOW requires a locked device with the display off. HIGH remains the default. Severe thermal pressure can trigger NORMAL. The manual hint from the earlier preview is obsolete.
+- Existing speech generation, scheduling priority, model precision, language support, startup and voice switching are unchanged.
+- The Speech Central card explains buffering, the screen-off battery estimate and funding in six interface languages.
+- A [separate simulator](scripts/diagnostics/buffer-lab/README.md) can exercise the preview. Physical screen transitions, driver behavior, playback continuity and energy savings still require device validation.
+
+# SC Kokoro 1.0.2 (108)
 
 - Improves pronunciation at higher reading speeds by giving phonemes more time to form before waveform generation.
 - Keeps the existing timing through 1.35× and the existing pitch-preserving speed adjustment above 2×.

@@ -16,8 +16,11 @@
   <string name="ready">Kokoro तैयार है</string>
   <string name="ready_body">छह भाषाओं की सभी 41 आवाज़ें इंस्टॉल हो गई हैं। अब आप SC Kokoro को Android के टेक्स्ट-टू-स्पीच इंजन के रूप में इस्तेमाल कर सकते हैं।</string>
   <string name="credits">श्रेय और लाइसेंस</string>
-  <string name="reading_title">बिना रुकावट पढ़ना</string>
-  <string name="reading_body">लंबी सामग्री सुनने के लिए हम Speech Central सुझाते हैं। यह अगले अंश पहले से तैयार करता है ताकि पढ़ते समय रुकावटें कम हों।\n\nSC Kokoro के विकास का पूरा खर्च Speech Central की कमाई से चलता है। अगर SC Kokoro आपके लिए उपयोगी है, तो कृपया Speech Central का समर्थन करने पर विचार करें।</string>
+  <string name="reading_title" formatted="false">SC Kokoro को Speech Central के साथ क्यों इस्तेमाल करें?</string>
+  <string name="reading_buffer" formatted="false">ऑडियो पहले से तैयार होने के कारण बिना रुकावट सुनने का आनंद लें।</string>
+  <string name="reading_energy" formatted="false">स्मार्ट पावर मैनेजमेंट से बैटरी की खपत 20% तक कम करें।*</string>
+  <string name="reading_funding" formatted="false">SC Kokoro के विकास में सहयोग दें। इसका पूरा खर्च Speech Central की कमाई से चलता है।</string>
+  <string name="reading_note" formatted="false">* यह अनुमान स्क्रीन बंद रखकर किए गए नियंत्रित वाक् संश्लेषण परीक्षणों पर आधारित है। सुनते समय बैटरी की बचत डिवाइस और इस्तेमाल पर निर्भर करती है। इसके लिए संगत ऐप और GPU ज़रूरी हैं।</string>
   <string name="get_sc">Speech Central डाउनलोड करें</string>
   <string name="default_voice">डिफ़ॉल्ट आवाज़</string>
   <string name="choose_voice">आवाज़ चुनें</string>

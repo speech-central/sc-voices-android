@@ -55,6 +55,8 @@ public:
     cl_program build_program(const std::string& source, const std::string& options = "");
     cl_program build_program_from_file(const std::string& path, const std::string& options = "");
 
+    // Lookup is lazy so ordinary HIGH commands require no extra driver calls.
+    void* performance_setter() const;
     cl_context context() const { return context_; }
     cl_command_queue queue() const { return queue_; }
     cl_device_id device() const { return device_; }
@@ -80,6 +82,7 @@ public:
 
 private:
     bool initialize_selected();
+    bool perf_supported_ = false;
     cl_platform_id platform_ = nullptr;
     cl_device_id device_ = nullptr;
     cl_context context_ = nullptr;

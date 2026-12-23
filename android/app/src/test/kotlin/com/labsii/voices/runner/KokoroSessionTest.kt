@@ -57,10 +57,10 @@ class KokoroSessionTest {
         }
         init { if (announceReady) event("ready. protocol=3 build=test sayv=1") }
         fun event(value: String) = errors.put((value + "\n").toByteArray())
-        fun success(id: String) {
+        fun success(id: String, energy: String = "") {
             event("KOKORO_PCM_BEGIN $id 2 24000")
             audio.put(byteArrayOf(100, 0, -100, -1))
-            event("KOKORO_UTT_END $id OK")
+            event("KOKORO_UTT_END $id OK$energy")
         }
         override fun getOutputStream(): OutputStream = input
         override fun getInputStream(): InputStream = audio
@@ -950,5 +950,56 @@ class KokoroSessionTest {
         assertTrue(runCatching {
             KokoroProtocol.say(1, 1f, "Hello", voice = voice.copy(id = "../bad"))
         }.isFailure)
+    }
+    @Test fun energyPreferenceIsScopedToOneRequestOnAWarmWorker() = runBlocking {
+        var starts = 0
+        val frames = LinkedBlockingQueue<String>()
+        fixture({
+            starts++
+            FakeProcess(announceReady = false) { p, line ->
+                frames.add(line)
+                val fields = line.split(' ')
+                p.success(fields[1], if (fields[0] == "SAYVE") " ${fields[4]}" else "")
+            }.also { it.event("ready. protocol=3 sayv=1 energy=2") }
+        }) { session ->
+            val voice = namedVoice("af_heart")
+            for (code in listOf(2, null, 1, 0)) {
+                val req = session.beginRequest()
+                if (code != null) req.energy = EnergyPreference.entries[code]
+                session.start(req, voice.localPath, voice.phonemizerVoice)
+                repeat(2) {
+                    session.speak(req, "Hello", 1f) {}
+                    assertEquals(req.energy, req.appliedEnergy)
+                    val fields = frames.remove().split(' ')
+                    assertEquals(if (code == 2 || code == 1) "SAYVE" else "SAYV", fields[0])
+                    if (code == 2 || code == 1) assertEquals(code.toString(), fields[4])
+                    assertEquals(listOf("af_heart", "en-us", "Hello"), fields.takeLast(3))
+                }
+                session.finishRequest(req)
+            }
+            assertEquals(1, starts)
+        }
+    }
+
+    @Test fun oldWorkerStillReceivesCompatibleCommands() = runBlocking {
+        val frames = LinkedBlockingQueue<String>()
+        fixture({ FakeProcess { p, line -> frames.add(line); p.success(line.split(' ')[1]) } }) { session ->
+            val req = session.beginRequest()
+            req.energy = EnergyPreference.LOW
+            session.start(req, "heart", "en-us")
+            session.speak(req, "Hello", 1f) {}
+            assertEquals(EnergyPreference.HIGH, req.appliedEnergy)
+            assertEquals("SAY", frames.remove().substringBefore(' '))
+            session.finishRequest(req)
+        }
+    }
+
+    @Test fun energyCommandsValidateAndPreserveSpokenText() {
+        assertEquals(EnergyPreference.HIGH, KokoroProtocol.end("KOKORO_UTT_END 1 OK 0").applied)
+        assertEquals(EnergyPreference.LOW, KokoroProtocol.end("KOKORO_UTT_END 1 OK 2").applied)
+        assertTrue(runCatching { KokoroProtocol.end("KOKORO_UTT_END 1 OK 3") }.isFailure)
+        assertEquals("SAYE 5 1.000 1.0 2 turn left",
+            KokoroProtocol.say(5, 1f, "turn left", energy = EnergyPreference.LOW))
+        assertEquals("SAY 6 1.000 1.0 SAYE 2", KokoroProtocol.say(6, 1f, "SAYE 2"))
     }
 }

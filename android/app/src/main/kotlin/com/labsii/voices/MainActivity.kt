@@ -271,9 +271,14 @@ class MainActivity : Activity() {
 
     private fun speechCentralCard(): MaterialCardView = card { cardContent ->
         cardContent.addView(sectionTitle(getString(R.string.reading_title)))
-        cardContent.addView(bodyText(
-            getString(R.string.reading_body),
-        ))
+        for (id in listOf(R.string.reading_buffer, R.string.reading_energy, R.string.reading_funding)) {
+            val benefit = android.text.SpannableString(getString(id))
+            benefit.setSpan(android.text.style.BulletSpan(dp(10)), 0, benefit.length,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            cardContent.addView(bodyText("").apply { text = benefit })
+        }
+        cardContent.addView(bodyText(getString(R.string.reading_note)).apply { textSize = 13f },
+            matchParams(top = 4))
         cardContent.addView(primaryButton(getString(R.string.get_sc)).apply {
             setOnClickListener { openSpeechCentral() }
         }, matchParams(top = 20))

@@ -82,6 +82,8 @@ class KokoroSession internal constructor(
     class Request internal constructor(val id: Long, val mode: KokoroWorkerMode, internal val evidence: ((String) -> Unit)?,
         internal var profile: GeneratorProfile, internal val deviceTest: Boolean,
     ) {
+        internal var energy = EnergyPreference.HIGH
+        internal var appliedEnergy = EnergyPreference.HIGH
         internal var voice: KokoroVoiceSpec? = null
         internal var optimizedReading = !deviceTest
         internal var measureFixture = false
@@ -134,6 +136,7 @@ class KokoroSession internal constructor(
         @Volatile var evidence: ((String) -> Unit)? = null
         val renderer = AtomicReference<String?>(null)
         @Volatile var openClLoadFailed = false
+        @Volatile var acceptsEnergy = false
         val ready = CompletableDeferred<Unit>()
         // Only protocol events enter here. Bounded trySend lost terminal markers.
         val events = Channel<KokoroProtocol.Event>(Channel.UNLIMITED)
@@ -492,7 +495,10 @@ class KokoroSession internal constructor(
             current.debugTiming.set(timing)
             current.debugCommandId.set(commandId)
             // Same lock + FIFO writer: CANCEL cannot overtake its SAY.
-            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch, request.voice))
+            val energy = if (current.acceptsEnergy && !request.deviceTest && !request.retried)
+                request.energy else EnergyPreference.HIGH
+            request.appliedEnergy = EnergyPreference.HIGH
+            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch, request.voice, energy))
             current
         }
         var totalSamples = 0
@@ -530,6 +536,7 @@ class KokoroSession internal constructor(
                             if (!request.cancelled.get()) onAudio(PcmAudio(event.samples, event.sampleRate))
                         }
                         is KokoroProtocol.End -> {
+                            request.appliedEnergy = event.applied
                             when (event.status) {
                                 "NONFINITE" -> throw NonFiniteGeneratorException(totalSamples)
                                 "OK" -> if (totalSamples == 0) throw IOException("Kokoro produced no audio")
@@ -643,6 +650,7 @@ class KokoroSession internal constructor(
                         }
                         if (line.startsWith("ready.")) {
                             if (line.split(' ').none { it == "protocol=3" }) throw IOException("Stale native runtime: protocol v3 required")
+                            target.acceptsEnergy = "energy=2" in line.split(' ')
                             if (target.switchable && "sayv=1" !in line.split(' '))
                                 throw IOException("Stale native runtime: voice switching unavailable")
                             if (diagnosticsEnabled) {

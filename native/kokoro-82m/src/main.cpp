@@ -43,6 +43,7 @@
 #include "model.h"
 #include "model_config.h"
 #include "opencl_context.h"
+#include "energy_hint.h"
 #include "weights.h"
 #include "sampler.h"
 #include "tokenizer.h"
@@ -187,7 +188,7 @@ int main(int argc, char** argv) {
 #endif
     // Build marker — lets us confirm from the engine log which binary is
     // actually running. Bump the tag on every device-facing engine change.
-    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0.2 protocol=3\n");
+    if (nnopt_tts_stage_diagnostics()) fprintf(stderr, "[engine] kokoro build: 1.0.3 protocol=3\n");
     // (No version banner — debug_utils does not define one, and emitting an
     // undefined macro here was breaking every fresh-port build.)
     // Argument parsing: positional "prompt" + optional flags.
@@ -530,10 +531,11 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
                 p.precise() ? "precise" : p.texture() ? "texture" : "reference");
         }
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.2 sayv=1\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.3-rc2 sayv=1 energy=2\n");
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;
+        EnergyHint energy;
         while (reader.next(command)) {
             nnopt_tts_begin(command.id);
             using Clock = std::chrono::steady_clock;
@@ -544,20 +546,43 @@ int main(int argc, char** argv) {
             long long infer_ns = 0;
             long long write_ns = 0;
             size_t delivered_samples = 0;
+            unsigned applied = 0;
             auto finish = [&](const char* status) {
+                // Restore on completion, cooperative cancellation and error.
+                // A failed restore will be retried before any further inference.
+                if (!energy.restore(cl_ctx.context()))
+                    std::fprintf(stderr, "KOKORO_OPENCL failed to restore HIGH\n");
                 if (diagnostics) {
                     std::fprintf(stderr, "KOKORO_TIMING %llu %lld %lld %lld %zu\n",
                                  (unsigned long long)command.id, g2p_ns, infer_ns,
                                  write_ns, delivered_samples);
                 }
-                std::fprintf(stderr, "KOKORO_UTT_END %llu %s\n",
-                             (unsigned long long)command.id, status);
+                // Only extended frames report the setter result. A rejected
+                // hint ran at the default and must never train LOW timing.
+                if (command.energy)
+                    std::fprintf(stderr, "KOKORO_UTT_END %llu %s %u\n",
+                                 (unsigned long long)command.id, status, applied);
+                else
+                    std::fprintf(stderr, "KOKORO_UTT_END %llu %s\n",
+                                 (unsigned long long)command.id, status);
                 std::fflush(stderr);
             };
             // Only this thread touches the pack and eSpeak. Switch once per
             // command, before splitting text or producing any audio. A failed
             // language change can leave global eSpeak state indeterminate.
             if (nnopt_tts_cancelled()) { finish("CANCELLED"); continue; }
+            if (!energy.begin(cl_ctx.context(), command.energy, [&] {
+                    return reinterpret_cast<EnergyHint::Setter>(cl_ctx.performance_setter());
+                })) {
+                // Discard a stuck context. The host can retry on a fresh worker
+                // because no PCM from this command has been emitted.
+                finish("ERROR");
+                return 7;
+            }
+            if (energy.changed()) applied = command.energy;
+            if (diagnostics && command.energy)
+                std::fprintf(stderr, "KOKORO_OPENCL energy=%u applied=%d\n",
+                             command.energy, int(energy.changed()));
             if (!command.voice_id.empty()) {
                 const std::string path = "assets/voices/" + command.voice_id + ".bin";
                 if (path != voicepack || command.language != voice) {

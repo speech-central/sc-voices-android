@@ -67,7 +67,10 @@ bool OpenCLContext::initialize_selected() {
     clGetDeviceInfo(device_, CL_DEVICE_EXTENSIONS, 0, nullptr, &ext_len);
     std::string ext_str(ext_len, '\0');
     if (ext_len > 0) clGetDeviceInfo(device_, CL_DEVICE_EXTENSIONS, ext_len, ext_str.data(), nullptr);
-    bool has_perf_hint = ext_str.find("cl_qcom_perf_hint") != std::string::npos;
+    const auto nul = ext_str.find('\0');
+    if (nul != std::string::npos) ext_str.resize(nul);
+    const bool has_perf_hint = (" " + ext_str + " ").find(" cl_qcom_perf_hint ") != std::string::npos;
+    perf_supported_ = false;
     bool has_priority_hint = ext_str.find("cl_qcom_priority_hint") != std::string::npos;
 
     // NNOPT_PRINT_EXTENSIONS=1: dump the device extension list once (drives
@@ -106,6 +109,7 @@ bool OpenCLContext::initialize_selected() {
 
     if (has_perf_hint || has_priority_hint) {
         context_ = clCreateContext(props.data(), 1, &device_, nullptr, nullptr, &err);
+        perf_supported_ = has_perf_hint && err == CL_SUCCESS && context_;
         if (err != CL_SUCCESS) {
             fprintf(stderr, "[opencl_context] QCOM context hints rejected (%d); using defaults\n", err);
             context_ = clCreateContext(defaults, 1, &device_, nullptr, nullptr, &err);
@@ -533,4 +537,8 @@ cl_program nnopt_build_program_cached(cl_context ctx,
                          cache_key, compile_s, cache_path.c_str());
     if (out_err) *out_err = CL_SUCCESS;
     return prog;
+}
+
+void* OpenCLContext::performance_setter() const {
+    return perf_supported_ ? clGetExtensionFunctionAddressForPlatform(platform_, "clSetPerfHintQCOM") : nullptr;
 }
