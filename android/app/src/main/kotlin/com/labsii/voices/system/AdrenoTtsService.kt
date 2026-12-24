@@ -58,7 +58,7 @@ class AdrenoTtsService : TextToSpeechService() {
     // those requests or reuse a tight HIGH deadline for the first LOW chunk.
     private val watchdogs = EnergyPreference.entries.associateWith { SynthesisWatchdog() }
     private val bufferKey by lazy { BufferPolicy.key(packageName) }
-    private val policy = BufferPolicy()
+    private val policy by lazy { BufferPolicy(TimingStore(applicationContext)) }
     private val readingPower by lazy { ReadingPower(applicationContext) }
     private lateinit var powerManager: PowerManager
     private var powerReceiverRegistered = false
@@ -306,7 +306,12 @@ class AdrenoTtsService : TextToSpeechService() {
             }
             val testStartMs = capture?.let { SystemClock.elapsedRealtime() }
             val work = BufferPolicy.Work(chunks, modelRate)
-            if (!current.deviceTest) policy.select("${current.mode.id}:${current.profile.id}:${voice.id}:$speechRate:$pitch")
+            if (!current.deviceTest) {
+                val backend = session.deviceKey()?.let {
+                    "${android.os.Build.FINGERPRINT}:$it:${current.mode.id}:${current.profile.id}:$modelRate:$pitch"
+                }
+                policy.select("${current.mode.id}:${current.profile.id}:${voice.id}:$speechRate:$pitch", backend)
+            }
             for ((i, chunk) in chunks.withIndex()) {
                 chunkIndex++
                 if (current.cancelled.get()) return

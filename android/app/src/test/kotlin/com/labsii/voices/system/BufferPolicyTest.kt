@@ -65,7 +65,7 @@ class BufferPolicyTest {
     @Test fun priorLearnsConservativelyAndResetsForNewVoice() {
         val p = trained()
         val first = p.decide(asleep, ample, now, work, 0)
-        assertTrue(first.predictedMs in 14_000..16_000)
+        assertTrue(first.predictedMs in 8_400..8_600)
         repeat(3) { p.record(work, 0, LOW, 6_050, 2_100.0, 30_000, true, false) }
         assertEquals(6250.0, p.decide(asleep, ample, now, work, 0).predictedMs.toDouble(), 1.0)
         p.select("bella")
@@ -132,7 +132,7 @@ class BufferPolicyTest {
         val p = BufferPolicy()
         repeat(3) { p.record(fast, 0, HIGH, 1200, 1300.0, 10000, true, false) }
         val before = p.decide(asleep, ample, now, fast, 0)
-        assertEquals(8600.0, before.predictedMs.toDouble(), 1.0)
+        assertEquals(5000.0, before.predictedMs.toDouble(), 1.0)
         p.record(fast, 0, HIGH, 2400, 1300.0, 10000, true, false)
         assertTrue(p.decide(asleep, ample, now, fast, 0).predictedMs > before.predictedMs * 1.9)
     }
@@ -144,5 +144,34 @@ class BufferPolicyTest {
         assertTrue(g.update(true, true))
         assertTrue(g.update(false, true))
         assertFalse(g.update(false, false))
+    }
+
+    @Test fun twoSamplesReplaceThePriorEvenBeforeReserveRelaxes() {
+        assertEquals(7383.0, trained(1).decide(asleep, ample, now, work, 0).predictedMs.toDouble(), 1.0)
+        assertEquals(6250.0, trained(2).decide(asleep, ample, now, work, 0).predictedMs.toDouble(), 1.0)
+    }
+
+    @Test fun restoredCostsRequireMatchingDurationAndCleanHistory() {
+        val cache = mutableMapOf<String, List<Double>>()
+        val store = object : BufferPolicy.Store {
+            override fun read(key: String) = cache[key].orEmpty()
+            override fun write(key: String, values: List<Double>) { cache[key] = values }
+        }
+        fun start(voice: String = "heart", gpu: String = "driver1") =
+            BufferPolicy(store).apply { select(voice, gpu) }
+        fun mode(p: BufferPolicy) = p.decide(asleep, ample, now, work, 0).mode
+        val p = start()
+        repeat(2) { p.record(work, 0, HIGH, 2079, 2100.0, 10000, true, false) }
+        repeat(2) { p.record(work, 0, LOW, 6050, 2100.0, 30000, true, false) }
+        assertEquals(HIGH, mode(start()))
+        p.record(work, 0, LOW, 6050, 2100.0, 30000, true, false)
+        assertEquals(LOW, mode(start()))
+        assertEquals(HIGH, mode(start(gpu = "driver2")))
+        val other = start("bella")
+        assertEquals(HIGH, mode(other))
+        repeat(2) { other.record(work, 0, HIGH, 2079, 2100.0, 10000, true, false) }
+        assertEquals(6250.0, other.decide(asleep, ample, now, work, 0).predictedMs.toDouble(), 1.0)
+        p.record(work, 0, LOW, 6050, 2100.0, 30000, true, true)
+        assertEquals(HIGH, mode(start()))
     }
 }

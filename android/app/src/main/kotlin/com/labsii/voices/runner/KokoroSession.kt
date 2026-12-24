@@ -43,6 +43,7 @@ class KokoroSession internal constructor(
     private val idleTimeoutMs: Long = IDLE_TIMEOUT_MS,
     private val diagnosticsEnabled: Boolean = false,
     private val startupTimeoutMs: Long = START_TIMEOUT_MS,
+    private val appContext: Context? = null,
     private val serviceProcessFactory: ((ProcessBuilder) -> Process)? = null,
 ) {
     enum class GpuPriority(val setting: String) {
@@ -56,6 +57,7 @@ class KokoroSession internal constructor(
     constructor(context: Context, diagnosticsEnabled: Boolean = false) : this(
         context.applicationInfo.nativeLibraryDir, KokoroModelManager.runtimeDir(context),
         diagnosticsEnabled = diagnosticsEnabled && com.labsii.voices.BuildConfig.DEBUG,
+        appContext = context.applicationContext,
         serviceProcessFactory = { KokoroServiceProcess.start(context.applicationContext, it) },
     )
     private class Startup(val request: Request, val preload: Boolean = false) {
@@ -134,6 +136,10 @@ class KokoroSession internal constructor(
 
     private class Worker(val process: Process, val key: String, val switchable: Boolean) {
         @Volatile var evidence: ((String) -> Unit)? = null
+        @Volatile var tid = 0
+        @Volatile var driver = ""
+        val targets = mutableMapOf<EnergyPreference, Long>()
+        var hintsDisabled = false
         val renderer = AtomicReference<String?>(null)
         @Volatile var openClLoadFailed = false
         @Volatile var acceptsEnergy = false
@@ -475,7 +481,59 @@ class KokoroSession internal constructor(
     }
 
     /** Pipe reads live on the reader thread, so timeout also covers partial PCM. */
+    internal fun deviceKey(): String? = synchronized(lock) {
+        val worker = bound ?: return null
+        val gpu = worker.renderer.get() ?: return null
+        if (worker.driver.isBlank()) null else "$gpu:${worker.driver}"
+    }
+
     suspend fun speak(
+        request: Request, text: String, speechRate: Float,
+        timing: DebugTiming? = null,
+        timeoutMs: Long = synthesisTimeoutMs,
+        pitch: Float = 1f,
+        onAudio: (PcmAudio) -> Unit,
+    ) {
+        val worker = synchronized(lock) { bound }
+        val context = appContext
+        if (context == null || worker == null || worker.tid <= 0 || worker.hintsDisabled ||
+            request.deviceTest || request.retried || !request.optimizedReading ||
+            android.os.Build.VERSION.SDK_INT < 35 || request.cancelled.get()) {
+            return speakCommand(request, text, speechRate, timing, timeoutMs, pitch, onAudio)
+        }
+        // Calibrate each power mode on its first command. A failed hint must
+        // never cause an inference retry or change the thread priority.
+        val hint = worker.targets[request.energy]?.let {
+            try {
+                EfficiencyHint.open(context, worker.tid, it).also { session ->
+                    if (session == null) worker.hintsDisabled = true
+                }
+            } catch (_: RuntimeException) {
+                worker.hintsDisabled = true
+                null
+            }
+        }
+        val start = System.nanoTime()
+        var delivery = 0L
+        try {
+            speakCommand(request, text, speechRate, timing, timeoutMs, pitch) {
+                val before = System.nanoTime()
+                onAudio(it)
+                delivery += System.nanoTime() - before
+            }
+            val elapsed = System.nanoTime() - start - delivery
+            if (!request.cancelled.get() && elapsed > 0 && request.appliedEnergy == request.energy) {
+                worker.targets[request.energy] = elapsed
+                try {
+                    hint?.reportActualWorkDuration(elapsed)
+                } catch (_: RuntimeException) { worker.hintsDisabled = true }
+            }
+        } finally {
+            try { hint?.close() } catch (_: RuntimeException) { worker.hintsDisabled = true }
+        }
+    }
+
+    private suspend fun speakCommand(
         request: Request, text: String, speechRate: Float,
         timing: DebugTiming? = null,
         timeoutMs: Long = synthesisTimeoutMs,
@@ -650,6 +708,8 @@ class KokoroSession internal constructor(
                         }
                         if (line.startsWith("ready.")) {
                             if (line.split(' ').none { it == "protocol=3" }) throw IOException("Stale native runtime: protocol v3 required")
+                            target.tid = line.substringAfter(" tid=", "").substringBefore(' ').toIntOrNull() ?: 0
+                            target.driver = line.substringAfter(" driver=", "").substringBefore(' ')
                             target.acceptsEnergy = "energy=2" in line.split(' ')
                             if (target.switchable && "sayv=1" !in line.split(' '))
                                 throw IOException("Stale native runtime: voice switching unavailable")

@@ -1,5 +1,7 @@
-# SC Kokoro 1.0.3 (110) release candidate 2
+# SC Kokoro 1.0.3 (111)
 
+- Background reading learns LOW synthesis cost across launches and starts with a 4× estimate on a new configuration.
+- On Android 15 and later, normal reading requests power efficiency when supported. CPU priority is unchanged.
 - Background readers can send an optional [buffer deadline](docs/ENERGY.md). The engine checks the available time, device state and measured synthesis speed before each sentence.
 - LOW requires a locked device with the display off. HIGH remains the default. Severe thermal pressure can trigger NORMAL. The manual hint from the earlier preview is obsolete.
 - Existing speech generation, scheduling priority, model precision, language support, startup and voice switching are unchanged.

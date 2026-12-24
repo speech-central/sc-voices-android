@@ -1,3 +1,7 @@
+#include <functional>
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
 // Auto-generated graph-mode main.cpp for hexgrad/Kokoro-82M.
 // Modality: input=tokens, output=waveform
 //
@@ -531,7 +535,13 @@ int main(int argc, char** argv) {
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
                 p.precise() ? "precise" : p.texture() ? "texture" : "reference");
         }
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.3-rc2 sayv=1 energy=2\n");
+#ifdef __ANDROID__
+        char driver[512] = {};
+        clGetDeviceInfo(device, CL_DRIVER_VERSION, sizeof(driver)-1, driver, nullptr);
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.3 sayv=1 energy=2 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
+#else
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.3 sayv=1 energy=2\n");
+#endif
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
         TtsCommand command;

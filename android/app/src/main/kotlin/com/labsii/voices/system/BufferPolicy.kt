@@ -6,10 +6,13 @@ import com.labsii.voices.runner.EnergyPreference.*
 import kotlin.math.ceil
 
 /**
- * One instance per serialized service. No client text, PCM, clocks or timing
- * histories are persisted. RTF here means generation time / model audio time.
+ * One instance per serialized service. Only bounded numeric timing windows are saved. RTF here means generation time / model audio time.
  */
-internal class BufferPolicy {
+internal class BufferPolicy(private val store: Store? = null) {
+    interface Store {
+        fun read(key: String): List<Double>
+        fun write(key: String, values: List<Double>)
+    }
     /** Avoid repeated switching at the SEVERE / MODERATE boundary. */
     class ThermalGate {
         private var latched = false
@@ -63,6 +66,7 @@ internal class BufferPolicy {
 
     private class Window {
         private val samples = ArrayDeque<Double>()
+        fun snapshot() = samples.toList()
         val size get() = samples.size
         fun add(value: Double) {
             if (size >= 12) samples.removeFirst()
@@ -78,19 +82,26 @@ internal class BufferPolicy {
 
     private class History {
         val high = Window()
-        val low = Window()
+        var low = Window()
         val msPerUnit = Window()
         var recovery = 0
     }
     private var profile = ""
     private var history = History()
 
-    /** A different worker path, language/voice or rate must earn its own baseline. */
-    fun select(key: String) {
-        if (key != profile) {
-            profile = key
-            history = History()
-        }
+    private var lowKey: String? = null
+    private var durationKey: String? = null
+
+    fun select(key: String, backend: String? = null) {
+        val next = backend?.let { "low:$it" }
+        if (key == profile && next == lowKey) return
+        profile = key
+        lowKey = next
+        durationKey = backend?.let { "duration:$it:$key" }
+        history = History()
+        // GPU cost is normalized to model audio. Text expansion is voice-specific.
+        lowKey?.let { k -> store?.read(k)?.forEach(history.low::add) }
+        durationKey?.let { k -> store?.read(k)?.forEach(history.msPerUnit::add) }
     }
 
     fun decide(state: State, until: Long, now: Long, work: Work, i: Int, forcedHigh: Boolean = false): Decision {
@@ -109,14 +120,13 @@ internal class BufferPolicy {
         if (work.large(i)) return skip("large")
         val h = history
         if (h.recovery > 0) return skip("recovering")
-        if (h.high.size < 2) return skip("calibrating")
+        val warmStart = h.low.size >= 3 && h.msPerUnit.size >= 3
+        if (!warmStart && h.high.size < 2) return skip("calibrating")
 
-        // The largest observed HIGH/LOW slowdown on our two Adrenos was
-        // about 6.2x. Ease the 7x prior out only with clean LOW observations.
         val high = h.high.upper(.04)
         val observed = maxOf(high, h.low.upper(0.0))
-        val priorWeight = (3 - h.low.size).coerceAtLeast(0) / 3.0
-        val low = observed + (7.0 * high - observed).coerceAtLeast(0.0) * priorWeight
+        val priorWeight = (2 - h.low.size).coerceAtLeast(0) / 2.0
+        val low = observed + (4.0 * high - observed).coerceAtLeast(0.0) * priorWeight
         val perUnit = h.msPerUnit.upper(72.0) / work.rate * low
         val predicted = ceil(perUnit * work.totalUnits(i) + 200.0 * work.remaining(i)).toLong()
         val chunk = ceil(perUnit * work.units(i) + 200.0).toLong()
@@ -148,7 +158,8 @@ internal class BufferPolicy {
         modelAudioMs: Double, timeoutMs: Long, clean: Boolean, missed: Boolean,
     ) {
         val h = history
-        if (mode == LOW && (missed || !clean)) h.recovery = 3
+        if (mode == LOW && (missed || !clean)) backOff()
+        if (missed) return
         if (!clean || mode == NORMAL || work.units(i) < 24 || generationMs !in 1 until timeoutMs ||
             !modelAudioMs.isFinite() || modelAudioMs < 1_200) return
         val ratio = generationMs / modelAudioMs
@@ -157,11 +168,17 @@ internal class BufferPolicy {
             if (h.recovery > 0) h.recovery--
         } else {
             h.low.add(ratio)
+            lowKey?.let { store?.write(it, h.low.snapshot()) }
         }
         h.msPerUnit.add(modelAudioMs * work.rate / work.units(i))
+        durationKey?.let { store?.write(it, h.msPerUnit.snapshot()) }
     }
 
-    fun backOff() { history.recovery = 3 }
+    fun backOff() {
+        history.recovery = 3
+        history.low = Window()
+        lowKey?.let { store?.write(it, emptyList()) }
+    }
 
     companion object {
         fun key(enginePackage: String) = "$enginePackage:buffer-until-ms"
