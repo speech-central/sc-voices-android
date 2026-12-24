@@ -271,7 +271,7 @@ class MainActivity : Activity() {
 
     private fun speechCentralCard(): MaterialCardView = card { cardContent ->
         cardContent.addView(sectionTitle(getString(R.string.reading_title)))
-        for (id in listOf(R.string.reading_buffer, R.string.reading_energy, R.string.reading_funding)) {
+        for (id in listOf(R.string.reading_buffer, R.string.reading_energy, R.string.reading_narration, R.string.reading_funding)) {
             val benefit = android.text.SpannableString(getString(id))
             benefit.setSpan(android.text.style.BulletSpan(dp(10)), 0, benefit.length,
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)

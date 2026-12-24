@@ -12,7 +12,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.3** uses Android version code **111** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.4** uses Android version code **112** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -155,7 +155,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.3**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.4**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -266,3 +266,13 @@ present themselves as official Labsii Ltd. or Speech Central products. See
 [`BRANDING.md`](BRANDING.md) and [`branding/README.md`](branding/README.md) for
 the exact scope. Third-party names and marks remain the property of their
 respective owners.
+
+## Continuous reading and standalone items
+
+The optional Android Boolean parameter `<enginePackage>:standalone` defaults to true. For a heading, a bullet or a complete passage, leave it unset or send true to preserve the last chunk’s natural trailing audio. To continue across requests, use the selected engine’s actual package name, including the preview suffix when applicable.
+
+```kotlin
+params.putBoolean("$enginePackage:standalone", false)
+```
+
+Every text chunk can lose excess leading silence. Internal text chunks and final chunks marked false also shorten excess trailing silence according to punctuation. Sentence-ending punctuation retains the original tail. At 1×, leading silence is capped at approximately 50 ms and trailing allowances are 70 ms for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons. Allowances scale inversely with speed with a 20 ms floor per side. Quiet frames are measured in 5 ms steps. No silence or punctuation is added. Native audio blocks within one text chunk retain their internal joins.

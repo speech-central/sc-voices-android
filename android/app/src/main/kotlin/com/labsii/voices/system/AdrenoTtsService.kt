@@ -272,6 +272,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     "chunkChars=${chunks.joinToString(",") { it.length.toString() }}")
             }
             val speechRate = KokoroRate.requested(request.speechRate / 100f)
+            val standalone = request.params.getBoolean("$packageName:standalone", true)
             val modelRate = KokoroRate.model(speechRate)
             val postTempo = speechRate / modelRate
 
@@ -332,6 +333,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 var measuredGenerationMs = 0L
                 var firstPcmMs = 0L
                 var generationStartedMs = SystemClock.elapsedRealtime()
+                val pause = PassagePause(chunk, speechRate, standalone && i == chunks.lastIndex)
                 val deliver: (KokoroSession.PcmAudio) -> Unit = { result ->
                     val audioArrivedMs = SystemClock.elapsedRealtime()
                     if (BuildConfig.BUILD_TYPE == "preview" && measuredAudioMs == 0.0) {
@@ -343,15 +345,16 @@ class AdrenoTtsService : TextToSpeechService() {
                         throw IllegalStateException("Unexpected Kokoro sample rate ${result.sampleRate}")
                     }
                     if (!current.cancelled.get()) {
+                        val pcm = pause.process(result.samples)
                         if (debug == null) {
-                            streamPcm(result.samples, callback) { current.cancelled.get() }
+                            streamPcm(pcm, callback) { current.cancelled.get() }
                         } else {
                             val callbackStartedNs = System.nanoTime()
                             val callbackStartedRealMs = SystemClock.elapsedRealtime()
                             Log.i(TAG, "KOKORO_CALLBACK event=audio_begin id=${current.id} " +
                                 "chunk=$chunkIndex/$chunkCount samples=${result.samples.size}")
                             try {
-                                callbackSamples += streamPcm(result.samples, callback) { current.cancelled.get() }
+                                callbackSamples += streamPcm(pcm, callback) { current.cancelled.get() }
                             } finally {
                                 callbackAwakeNs += System.nanoTime() - callbackStartedNs
                                 callbackElapsedMs += SystemClock.elapsedRealtime() - callbackStartedRealMs

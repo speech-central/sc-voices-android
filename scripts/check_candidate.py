@@ -10,7 +10,7 @@ app = root / 'android/app'
 main = app / 'src/main'
 src = main / 'kotlin/com/labsii/voices'
 gradle = (app / 'build.gradle.kts').read_text()
-for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.3"', 'versionCode = 111',
+for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.4"', 'versionCode = 112',
                 'applicationIdSuffix = ".preview"', 'applicationIdSuffix = ".debug"',
                 'initWith(getByName("release"))', 'isMinifyEnabled = true'):
     assert setting in gradle, setting
@@ -35,6 +35,7 @@ for path in locales:
     localized = {s.get("name"):s.text for s in ET.parse(path).findall("string")}
     assert "Speech Central" in localized["reading_title"]
     assert localized["reading_buffer"]
+    assert localized["reading_narration"]
     assert "Speech Central" in localized["reading_funding"]
     assert re.search(r"20\s*%", localized["reading_energy"]) and localized["reading_energy"].endswith("*")
     assert localized["reading_note"].startswith("*")

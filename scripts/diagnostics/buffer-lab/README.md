@@ -1,6 +1,6 @@
 # SC Buffer Lab 2
 
-Standalone Android client for the minified SC Kokoro 1.0.3 preview (111). It updates the earlier Energy Check app if the signing certificate matches. The simulator is outside all engine variants. It asks for notification permission so that progress and completion can appear while the screen is off.
+Standalone Android client for the minified SC Kokoro 1.0.4 preview (112). It updates the earlier Energy Check app if the signing certificate matches. The simulator is outside all engine variants. It asks for notification permission so that progress and completion can appear while the screen is off.
 
 ## Tablet test
 

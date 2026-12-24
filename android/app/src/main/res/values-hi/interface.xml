@@ -19,6 +19,7 @@
   <string name="reading_title" formatted="false">SC Kokoro को Speech Central के साथ क्यों इस्तेमाल करें?</string>
   <string name="reading_buffer" formatted="false">ऑडियो पहले से तैयार होने के कारण बिना रुकावट सुनने का आनंद लें।</string>
   <string name="reading_energy" formatted="false">स्मार्ट पावर मैनेजमेंट से बैटरी की खपत 20% तक कम करें।*</string>
+  <string name="reading_narration" formatted="false">“किताब की तरह सुनाएँ” मोड से ज़्यादा भावपूर्ण वाचन का आनंद लें।</string>
   <string name="reading_funding" formatted="false">SC Kokoro के विकास में सहयोग दें। इसका पूरा खर्च Speech Central की कमाई से चलता है।</string>
   <string name="reading_note" formatted="false">* यह अनुमान स्क्रीन बंद रखकर किए गए नियंत्रित वाक् संश्लेषण परीक्षणों पर आधारित है। सुनते समय बैटरी की बचत डिवाइस और इस्तेमाल पर निर्भर करती है। इसके लिए संगत ऐप और GPU ज़रूरी हैं।</string>
   <string name="get_sc">Speech Central डाउनलोड करें</string>

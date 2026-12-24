@@ -1,3 +1,9 @@
+# SC Kokoro 1.0.4 (112)
+
+- Shorten excess leading silence and adjust pauses at internal text splits.
+- Preserve the final tail by default. Readers can set the standalone parameter to false for punctuation-aware continuation.
+- Add the Emulate book narration benefit to the Speech Central card.
+
 # SC Kokoro 1.0.3 (111)
 
 - Background reading learns LOW synthesis cost across launches and starts with a 4× estimate on a new configuration.

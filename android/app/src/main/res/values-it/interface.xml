@@ -19,6 +19,7 @@
   <string name="reading_title" formatted="false">Perché usare SC Kokoro con Speech Central?</string>
   <string name="reading_buffer" formatted="false">Ascolta in modo più fluido e senza interruzioni grazie al caricamento anticipato dell’audio.</string>
   <string name="reading_energy" formatted="false">Riduci il consumo della batteria fino al 20% con la gestione intelligente dell’energia.*</string>
+  <string name="reading_narration" formatted="false">Ottieni una lettura più espressiva con la modalità «Simula la narrazione di un libro».</string>
   <string name="reading_funding" formatted="false">Sostieni lo sviluppo di SC Kokoro, finanziato interamente dai ricavi di Speech Central.</string>
   <string name="reading_note" formatted="false">* In base a test controllati di sintesi vocale con lo schermo spento. Il risparmio durante la riproduzione varia in base al dispositivo e all’uso e richiede un’app e una GPU compatibili.</string>
   <string name="get_sc">Scarica Speech Central</string>
