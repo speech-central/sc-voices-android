@@ -58,7 +58,9 @@ class AdrenoTtsService : TextToSpeechService() {
     // those requests or reuse a tight HIGH deadline for the first LOW chunk.
     private val watchdogs = EnergyPreference.entries.associateWith { SynthesisWatchdog() }
     private val bufferKey by lazy { BufferPolicy.key(packageName) }
-    private val policy by lazy { BufferPolicy(TimingStore(applicationContext)) }
+    private val warmup = BufferPolicy.Warmup()
+    private val timedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
+    private val untimedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
     private val readingPower by lazy { ReadingPower(applicationContext) }
     private lateinit var powerManager: PowerManager
     private var powerReceiverRegistered = false
@@ -201,7 +203,7 @@ class AdrenoTtsService : TextToSpeechService() {
     override fun onLoadVoice(voiceName: String?): Int = onIsValidVoiceName(voiceName)
 
     override fun onSynthesizeText(request: SynthesisRequest, callback: SynthesisCallback) {
-        val enteredRealMs = if (BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "preview") SystemClock.elapsedRealtime() else 0L
+        val enteredRealMs = SystemClock.elapsedRealtime()
         if (BuildConfig.DEBUG) {
             Log.i(TAG, "KOKORO_DISPATCH event=entered elapsedRealtimeMs=$enteredRealMs " +
                 "uptimeMs=${SystemClock.uptimeMillis()} lockHeld=${synthesisLock.isLocked}")
@@ -212,6 +214,7 @@ class AdrenoTtsService : TextToSpeechService() {
         }
         val startedAt = if (BuildConfig.DEBUG) System.nanoTime() else 0L
         val startedRealMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
+        var policy: BufferPolicy? = null
         var state: KokoroSession.Request? = null
         var callbackStarted = false
         var callbackFinished = false
@@ -238,7 +241,11 @@ class AdrenoTtsService : TextToSpeechService() {
                 capture?.profile ?: saved.generator.effective, deviceTest = capture != null)
             state = current
             activeRequest = current
-            val until = if (current.deviceTest) 0L else request.params.getLong(bufferKey, 0L)
+            val rawDeadline = if (current.deviceTest) 0L else request.params.getLong(bufferKey, 0L)
+            val until = if (rawDeadline > enteredRealMs && rawDeadline - enteredRealMs <= 86_400_000L)
+                rawDeadline else 0L
+            var baselineKey = ""
+            var pending: MutableList<BufferPolicy.Baseline>? = null
             val voiceStageMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
             if (BuildConfig.DEBUG) {
                 Log.i(TAG, "KOKORO_PREP stage=request_created id=${current.id} " +
@@ -307,11 +314,17 @@ class AdrenoTtsService : TextToSpeechService() {
             }
             val testStartMs = capture?.let { SystemClock.elapsedRealtime() }
             val work = BufferPolicy.Work(chunks, modelRate)
+            policy = if (until > 0L) timedPolicy else untimedPolicy
             if (!current.deviceTest) {
-                val backend = session.deviceKey()?.let {
-                    "${android.os.Build.FINGERPRINT}:$it:${current.mode.id}:${current.profile.id}:$modelRate:$pitch"
+                val device = session.deviceKey()
+                val scope = "${current.mode.id}:${current.profile.id}"
+                baselineKey = "$device:$scope:${voice.id}"
+                if (until > 0L) {
+                    policy.selectDynamic(scope, voice.id, device?.let { "${Build.FINGERPRINT}:$it" }, speechRate, pitch)
+                    warmup.transfer(baselineKey, policy)
+                } else {
+                    policy.select("$scope:${voice.id}:$speechRate:$pitch")
                 }
-                policy.select("${current.mode.id}:${current.profile.id}:${voice.id}:$speechRate:$pitch", backend)
             }
             for ((i, chunk) in chunks.withIndex()) {
                 chunkIndex++
@@ -394,6 +407,10 @@ class AdrenoTtsService : TextToSpeechService() {
                     val missed = until > 0 && SystemClock.elapsedRealtime() >= until
                     if (clean) watchdogs.getValue(applied).record(measuredGenerationMs, modelMs, timeoutMs)
                     policy.record(work, i, applied, measuredGenerationMs, modelMs, timeoutMs, clean, missed)
+                    if (until == 0L) policy.lastHigh?.let { (cost, duration) ->
+                        val list = pending ?: mutableListOf<BufferPolicy.Baseline>().also { pending = it }
+                        list.add(BufferPolicy.Baseline(speechRate, pitch, cost, duration))
+                    }
                 } else if (decision.mode == EnergyPreference.LOW) {
                     policy.backOff()
                 }
@@ -415,6 +432,9 @@ class AdrenoTtsService : TextToSpeechService() {
                 if (debug != null) Log.i(TAG, "KOKORO_CALLBACK event=done_begin id=${current.id}")
                 val accepted = callback.done() == TextToSpeech.SUCCESS
                 callbackFinished = true
+                if (accepted && !current.retried && !current.cancelled.get()) {
+                    pending?.forEach { warmup.remember(baselineKey, it) }
+                }
                 if (accepted && current.recovered && !current.cancelled.get()) {
                     runCatching { runBlocking(Dispatchers.IO) { settings.rememberRecovery(current.mode) } }
                         .onFailure { Log.w(TAG, "Could not remember generator recovery", it) }
@@ -425,7 +445,7 @@ class AdrenoTtsService : TextToSpeechService() {
             // A timeout, dead pipe, or rejected chunk can leave the framed
             // native stream out of sync. Normal cancellation does not throw;
             // failures do, and require a clean process on the next request.
-            if (state?.energy == EnergyPreference.LOW) policy.backOff()
+            if (state?.energy == EnergyPreference.LOW) policy?.backOff()
             testSynthesisFailed = true
             state?.let { session.failRequest(it) }
             if (state?.cancelled?.get() != true) {

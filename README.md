@@ -12,7 +12,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.4** uses Android version code **112** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.4** uses Android version code **113** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 

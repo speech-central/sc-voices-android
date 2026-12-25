@@ -84,7 +84,10 @@ class BufferPolicyTest {
             p.record(work, 0, NORMAL, 500, 2000.0, 3000, true, false)
         }
         assertEquals("calibrating", p.decide(asleep, ample, now, work, 0).reason)
-        assertEquals("tiny", trained().decide(asleep, ample, now, tiny, 0).reason)
+        val calibrated = trained()
+        assertEquals(LOW, calibrated.decide(asleep, ample, now, tiny, 0).mode)
+        assertEquals(HIGH, calibrated.decide(asleep, now + 500, now, tiny, 0).mode)
+        assertEquals(HIGH, calibrated.decide(awake, ample, now, tiny, 0).mode)
     }
 
     @Test fun entireFileMustFitBeforeLowStarts() {
@@ -173,5 +176,91 @@ class BufferPolicyTest {
         assertEquals(6250.0, other.decide(asleep, ample, now, work, 0).predictedMs.toDouble(), 1.0)
         p.record(work, 0, LOW, 6050, 2100.0, 30000, true, true)
         assertEquals(HIGH, mode(start()))
+    }
+
+    @Test fun dynamicProsodyKeepsCalibrationAndUsesCurrentRate() {
+        val p = BufferPolicy()
+        val pitches = listOf(.99f, 1.06f, 1.04f, .96f, 1.10f, .95f)
+        val rates = listOf(1.15f, 1.15f, 1.15f, 1.15f, 1.03f, 1.15f)
+        var fast = 0L
+        for (i in pitches.indices) {
+            p.selectDynamic("test", "heart", "gpu", rates[i], pitches[i])
+            val work = BufferPolicy.Work(listOf(if (i == 0) "A tiny one." else phrase), rates[i])
+            val d = p.decide(asleep, ample, now, work, 0)
+            when (i) {
+                0 -> assertEquals("calibrating", d.reason)
+                1, 2 -> assertEquals("calibrating", d.reason)
+                else -> assertEquals(LOW, d.mode)
+            }
+            if (i == 3) fast = d.predictedMs
+            if (i == 4) assertTrue(d.predictedMs > fast)
+            if (i < 3) p.record(work, 0, HIGH, 300, 2100.0, 10_000, true, false)
+            assertEquals(HIGH, p.decide(asleep, 0, now, work, 0).mode)
+        }
+    }
+
+    @Test fun boundedVariationPreservesRecoveryAndRejectsDrift() {
+        fun prepared() = BufferPolicy().apply {
+            selectDynamic("test", "heart", "gpu", 1f, 1f)
+            repeat(2) { record(work, 0, HIGH, 350, 2100.0, 10_000, true, false) }
+        }
+        val p = prepared()
+        for (x in listOf(.85f, 1.05f, 1.10f, 1.15f)) {
+            p.selectDynamic("test", "heart", "gpu", x, x)
+            assertEquals(LOW, p.decide(asleep, ample, now, work, 0).mode)
+        }
+        p.selectDynamic("test", "heart", "gpu", 1.16f, 1f)
+        assertEquals("calibrating", p.decide(asleep, ample, now, work, 0).reason)
+        val q = prepared()
+        q.backOff()
+        q.selectDynamic("test", "heart", "gpu", 1.06f, .95f)
+        assertEquals("recovering", q.decide(asleep, ample, now, work, 0).reason)
+        val r = prepared()
+        r.selectDynamic("test", "heart", "gpu", 1f, 1.30f)
+        assertEquals("calibrating", r.decide(asleep, ample, now, work, 0).reason)
+    }
+
+    @Test fun dynamicHistoryIsIsolatedAcrossScopesAndRestoredOnMatchingStarts() {
+        val cache = mutableMapOf<String,List<Double>>()
+        val storage = object : BufferPolicy.Store {
+            override fun read(key: String) = cache[key].orEmpty()
+            override fun write(key: String, values: List<Double>) { cache[key] = values }
+        }
+        val p = BufferPolicy(storage)
+        p.selectDynamic("test", "heart", "gpu", 1f, .95f)
+        repeat(3) { p.record(work, 0, LOW, 600, 2100.0, 10_000, true, false) }
+        fun checkStart(scope: String, voice: String, gpu: String) = BufferPolicy(storage).run {
+            selectDynamic(scope, voice, gpu, 1f, 1.08f)
+            decide(asleep, ample, now, work, 0).mode
+        }
+        assertEquals(LOW, checkStart("test", "heart", "gpu"))
+        assertEquals(HIGH, checkStart("new-test", "heart", "gpu"))
+        assertEquals(HIGH, checkStart("test", "bella", "gpu"))
+        assertEquals(HIGH, checkStart("test", "heart", "other-gpu"))
+    }
+
+    @Test fun dynamicAfterTwoUntimedSuccessesAndNewTestIsolation() {
+        val q = BufferPolicy.Warmup()
+        val ordinary = BufferPolicy()
+        val timed = BufferPolicy()
+        for (pitch in listOf(.96f, 1.04f, 1.01f)) {
+            ordinary.select("heart:$pitch")
+            val w = if (pitch == .96f) BufferPolicy.Work(listOf("Chapter one."),1.15f) else work
+            assertEquals("no-deadline", ordinary.decide(asleep, 0, now, w, 0).reason)
+            ordinary.record(w, 0, HIGH, 340, 2100.0, 10000, true, false)
+            ordinary.lastHigh?.let { q.remember("a", BufferPolicy.Baseline(1.15f,pitch,it.first,it.second)) }
+        }
+        timed.selectDynamic("test", "heart", "gpu", 1.03f, 1.09f)
+        q.transfer("a",timed)
+        assertEquals(LOW, timed.decide(asleep,ample,now,work,0).mode)
+        timed.selectDynamic("test2","heart","gpu",1.03f,1.09f)
+        q.transfer("a",timed)
+        assertEquals("calibrating", timed.decide(asleep,ample,now,work,0).reason)
+        repeat(2) { q.remember("a", BufferPolicy.Baseline(1.15f,1f,.1,72.0)) }
+        q.transfer("b",timed)
+        assertEquals("calibrating", timed.decide(asleep,ample,now,work,0).reason)
+        repeat(2) { q.remember("b", BufferPolicy.Baseline(2f,1f,.1,72.0)) }
+        q.transfer("b",timed)
+        assertEquals("calibrating", timed.decide(asleep,ample,now,work,0).reason)
     }
 }

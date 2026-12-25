@@ -10,7 +10,7 @@ app = root / 'android/app'
 main = app / 'src/main'
 src = main / 'kotlin/com/labsii/voices'
 gradle = (app / 'build.gradle.kts').read_text()
-for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.4"', 'versionCode = 112',
+for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.4"', 'versionCode = 113',
                 'applicationIdSuffix = ".preview"', 'applicationIdSuffix = ".debug"',
                 'initWith(getByName("release"))', 'isMinifyEnabled = true'):
     assert setting in gradle, setting

@@ -107,11 +107,11 @@ public final class SimulationService extends Service {
             PackageInfo info;
             try { info=getPackageManager().getPackageInfo(ENGINE,0); }
             catch(PackageManager.NameNotFoundException e){end("Install SC Kokoro 1.0.4 first.");return START_NOT_STICKY;}
-            if(info.getLongVersionCode()!=112 || !"1.0.4".equals(info.versionName)){
-                end("Expected preview build 112. Found "+info.versionName+" / "+info.getLongVersionCode());
+            if(info.getLongVersionCode()!=113 || !"1.0.4".equals(info.versionName)){
+                end("Expected preview build 113. Found "+info.versionName+" / "+info.getLongVersionCode());
                 return START_NOT_STICKY;
             }
-            line(ENGINE+" 1.0.4 (112) • Heart 1× • "+powerState());
+            line(ENGINE+" 1.0.4 (113) • Heart 1× • "+powerState());
             line("ms • file to done / first client PCM if available • requested>applied • need=remaining prediction+reserve • pcmAt=from engine entry");
             line("Silent file synthesis. Virtual playback. No battery or clock measurements.");
             main.postDelayed(timeout,30_000);

@@ -1,5 +1,7 @@
-# SC Kokoro 1.0.4 (112)
+# SC Kokoro 1.0.4 (113)
 
+- Allow short utterances to use LOW when the screen is off, the keyguard is showing and sufficient playback time remains.
+- Keep timing estimates across small pitch and rate changes. Ignore stale deadlines on arrival.
 - Shorten excess leading silence and adjust pauses at internal text splits.
 - Preserve the final tail by default. Readers can set the standalone parameter to false for punctuation-aware continuation.
 - Add the Emulate book narration benefit to the Speech Central card.

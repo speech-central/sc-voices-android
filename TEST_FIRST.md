@@ -1,4 +1,8 @@
-# SC Kokoro 1.0.4 (112)
+# SC Kokoro 1.0.4 (113)
+
+## Locked playback
+
+Use Speech Central with variable pitch and future deadlines. After calibration, check a short sentence with ample buffer. Only allow LOW with the screen fully off and the keyguard showing. Wake to the lock screen, then unlock. Check the next chunk after each transition. Repeat with no deadline and with an expired deadline. Both must prevent LOW.
 
 ## Pause checks
 

@@ -92,6 +92,51 @@ internal class BufferPolicy(private val store: Store? = null) {
     private var lowKey: String? = null
     private var durationKey: String? = null
 
+    // Normalize cost using the real
+    // rate in Work/record. Anchors identify compatible history, never DSP settings.
+    private var anchorScope: String? = null
+    private var rateAnchor = 0f
+    private var pitchAnchor = 0f
+
+    fun selectDynamic(scope: String, voice: String, backend: String?, rate: Float, pitch: Float) {
+        val changed = anchorScope != scope
+        // Compare with a fixed reference, never with the previous request. This
+        // prevents many small steps from silently spanning a large speed change.
+        if (changed || kotlin.math.abs(rate - rateAnchor) > rateAnchor * .15f + .00001f)
+            rateAnchor = rate
+        if (changed || kotlin.math.abs(pitch - pitchAnchor) > .15f + .00001f)
+            pitchAnchor = if (pitch in .85f..1.15f) 1f else pitch
+        anchorScope = scope
+        val group = "timed-v3:$scope:$rateAnchor:$pitchAnchor"
+        select("$group:$voice", backend?.let { "$it:$group" })
+    }
+
+    // Seed timed requests from successful untimed work. Never retain text or PCM.
+    data class Baseline(val rate: Float, val pitch: Float, val cost: Double, val duration: Double)
+    class Warmup {
+        private var group = ""
+        private val samples = ArrayDeque<Baseline>()
+        fun remember(key: String, sample: Baseline) {
+            if (key != group) samples.clear()
+            group = key
+            if (samples.size == 12) samples.removeFirst()
+            samples.addLast(sample)
+        }
+        fun transfer(key: String, target: BufferPolicy) {
+            if (key == group) for (s in samples) {
+                if (kotlin.math.abs(s.rate - target.rateAnchor) > target.rateAnchor * .15f + .00001f ||
+                    kotlin.math.abs(s.pitch - target.pitchAnchor) > .15f + .00001f) continue
+                target.history.high.add(s.cost)
+                target.history.msPerUnit.add(s.duration)
+                if (target.history.recovery > 0) target.history.recovery--
+            }
+            samples.clear()
+        }
+    }
+
+    var lastHigh: Pair<Double, Double>? = null
+        private set
+
     fun select(key: String, backend: String? = null) {
         val next = backend?.let { "low:$it" }
         if (key == profile && next == lowKey) return
@@ -116,7 +161,6 @@ internal class BufferPolicy(private val store: Store? = null) {
         if (until <= now) return skip("expired")
         val available = until - now
         if (available > 86_400_000L) return skip("invalid-clock")
-        if (work.units(i) < 16) return skip("tiny")
         if (work.large(i)) return skip("large")
         val h = history
         if (h.recovery > 0) return skip("recovering")
@@ -157,6 +201,7 @@ internal class BufferPolicy(private val store: Store? = null) {
         work: Work, i: Int, mode: EnergyPreference, generationMs: Long,
         modelAudioMs: Double, timeoutMs: Long, clean: Boolean, missed: Boolean,
     ) {
+        lastHigh = null
         val h = history
         if (mode == LOW && (missed || !clean)) backOff()
         if (missed) return
@@ -165,6 +210,7 @@ internal class BufferPolicy(private val store: Store? = null) {
         val ratio = generationMs / modelAudioMs
         if (mode == HIGH) {
             h.high.add(ratio)
+            lastHigh = ratio to (modelAudioMs * work.rate / work.units(i))
             if (h.recovery > 0) h.recovery--
         } else {
             h.low.add(ratio)
