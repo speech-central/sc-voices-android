@@ -1,3 +1,7 @@
+# SC Kokoro 1.0.6 (115)
+
+Added optional background reading guidance after setup. No new permissions.
+
 # SC Kokoro 1.0.4 (113)
 
 - Allow short utterances to use LOW when the screen is off, the keyguard is showing and sufficient playback time remains.

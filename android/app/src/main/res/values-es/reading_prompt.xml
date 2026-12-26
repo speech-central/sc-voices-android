@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">La lectura puede detenerse al apagarse la pantalla. Este ajuste opcional puede evitar interrupciones y aumentar el consumo de batería.</string>
+    <string name="reading_settings">Abrir ajustes</string>
+    <string name="reading_later">Ahora no</string>
+</resources>

@@ -120,8 +120,18 @@ class MainActivity : Activity() {
         }
     }
 
+    private var readingDialog: Dialog? = null
+    private var resumed = false
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     override fun onPostResume() {
         super.onPostResume()
+        resumed = true
+        offerBackgroundReading()
         refreshBackgroundReading()
         refreshDefaultVoice()
     }
@@ -129,6 +139,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         meteredDialog?.dismiss()
         scope.cancel()
+        readingDialog?.dismiss()
         super.onDestroy()
     }
 
@@ -425,7 +436,7 @@ class MainActivity : Activity() {
             setPadding(0, 0, dp(12), 0)
         }
         val button = primaryButton(getString(R.string.background_reading_edit)).apply {
-            setOnClickListener { openBackgroundReadingSettings() }
+            setOnClickListener { showReadingExplanation() }
         }
         row.addView(status, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(button, LinearLayout.LayoutParams(
@@ -447,6 +458,42 @@ class MainActivity : Activity() {
                 null -> R.string.background_reading_unknown
             })
         }
+    }
+
+    private fun offerBackgroundReading() {
+        if (!resumed || !selfTestPassed || downloadScreen.visibility == View.VISIBLE ||
+            isFinishing || isDestroyed || readingDialog?.isShowing == true) return
+        if (getPreferences(MODE_PRIVATE).getBoolean("readingPromptHandled", false)) return
+        val restricted = runCatching {
+            getSystemService(android.app.ActivityManager::class.java)?.isBackgroundRestricted
+        }.getOrNull() == true
+        val targeted = listOf(Build.MANUFACTURER, Build.BRAND).any {
+            it.trim().lowercase(Locale.ROOT) in setOf("samsung", "xiaomi", "redmi", "poco")
+        }
+        if (batteryExempt() == false && (restricted || targeted)) showReadingExplanation()
+    }
+
+    private fun showReadingExplanation() {
+        if (isFinishing || isDestroyed || readingDialog?.isShowing == true) return
+        val exempt = batteryExempt() == true
+        fun handled() {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("readingPromptHandled", true).apply()
+        }
+        val message = if (exempt) getString(R.string.background_reading_enabled)
+            else getString(R.string.reading_prompt_body) + "\n\n" +
+                getString(R.string.background_reading_manual).replace("SC Kokoro", getString(R.string.app_name))
+        readingDialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.background_reading_title)
+            .setMessage(message)
+            .setNegativeButton(if (exempt) android.R.string.cancel else R.string.reading_later) { _, _ ->
+                handled()
+            }
+            .setPositiveButton(R.string.reading_settings) { _, _ ->
+                handled()
+                openBackgroundReadingSettings()
+            }
+            .setOnCancelListener { handled() }
+            .show()
     }
 
     private fun openBackgroundReadingSettings() {
@@ -710,6 +757,7 @@ class MainActivity : Activity() {
         experienceScreen.visibility = if (screen === experienceScreen) View.VISIBLE else View.GONE
         readyScreen.visibility = if (screen === readyScreen) View.VISIBLE else View.GONE
         refreshBackgroundReading()
+        offerBackgroundReading()
     }
 
     private fun testGeneration(mode: KokoroWorkerMode = workerMode): String =

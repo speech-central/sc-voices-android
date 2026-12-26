@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">Your device may pause speech when the screen turns off. This optional change can keep reading going, but may use more battery.</string>
+    <string name="reading_settings">Open settings</string>
+    <string name="reading_later">Not now</string>
+</resources>

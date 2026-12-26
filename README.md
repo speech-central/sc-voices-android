@@ -12,7 +12,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.4** uses Android version code **113** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.6** uses Android version code **115** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -94,15 +94,13 @@ The three paths overlap harmonic preparation on the CPU with independent inferen
 ## Background reading
 
 The experience and status screens show the actual Android battery-optimization
-exemption: Enabled, Not enabled, or Status unavailable. An adjacent **Edit**
-button opens the general battery-optimization settings list. Select SC Kokoro
-and disable optimization, then return to check the refreshed status. If that
-list is unavailable, the button falls back to app details.
+exemption: Enabled, Not enabled, or Status unavailable. Choose **Edit** to review the instructions at any time.
 
-A visible, optional explanation notes that some devices require the exemption
-for uninterrupted background reading. No dialog or settings screen opens
-automatically. The app remains usable without the exemption. This version removes
-`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` and the direct exemption request. No engine
+After setup, Samsung, Xiaomi, Redmi and POCO users and anyone with an explicit
+Android background restriction see a one-time explanation if battery optimization
+is active. Only **Open settings** opens the Android list (or app details if
+unavailable). Select SC Kokoro, disable optimization and return to verify.
+Dismissing the explanation keeps reading available. No direct exemption request,
 wake lock or foreground service is added.
 
 The adaptive watchdog remains as bounded protection against native failures,
@@ -155,7 +153,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.4**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.6**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 

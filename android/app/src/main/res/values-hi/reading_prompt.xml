@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">स्क्रीन बंद होने पर पढ़ना रुक सकता है। यह वैकल्पिक बदलाव रुकावटें कम कर सकता है, लेकिन इससे बैटरी की खपत बढ़ सकती है।</string>
+    <string name="reading_settings">सेटिंग खोलें</string>
+    <string name="reading_later">अभी नहीं</string>
+</resources>
