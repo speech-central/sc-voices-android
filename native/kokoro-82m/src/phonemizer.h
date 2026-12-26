@@ -52,6 +52,8 @@ public:
 
     // Text -> Kokoro vocab ids, wrapped [pad] + ids + [pad].
     // Restores clause-ending punctuation omitted by the eSpeak IPA API.
+    // A word written [word](/phonemes/) is spoken from those phonemes instead of
+    // eSpeak's; if they hold a symbol Kokoro lacks, the word is read as usual.
     std::vector<int32_t> phonemize(const std::string& text) const;
 
     // Serialize with phonemize() on the worker thread. Retire on failure.
@@ -59,6 +61,9 @@ public:
     bool ready() const { return ready_; }
 
 private:
+    std::string to_phonemes(const std::string& text) const;
+    bool known(const std::string& phonemes) const;
+
     bool ready_ = false;
     std::vector<std::pair<std::string, int32_t>> vocab_;  // sorted by key length desc
     int32_t pad_id_ = 0;

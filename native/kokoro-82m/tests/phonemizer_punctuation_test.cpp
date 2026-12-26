@@ -81,6 +81,34 @@ int main(int argc, char** argv) {
         std::string long_text;
         for (int i = 0; i < 200; ++i) long_text += "ordinary words ";
         expect(long_text + "finished?", {6});
+        // Marks: writing a word's own phonemes out must change nothing else.
+        const std::string radio = std::string(voice) == "en-gb" ? "ɹˈeɪdɪˌəʊ" : "ɹˈeɪdɪˌoʊ";
+        const std::string apple = std::string(voice) == "en-gb" ? "ˈapəl" : "ˈæpəl";
+        for (const std::string sentence : {
+                "A {} played.", "He went to the {}, and stopped.", "“{}!” said Harry.",
+                "Mr. {} is here.", "Was it {}?", "{}", "{} and {}; it was a {}...", "({})",
+                "She said {} is over.", "Not {}'s fault.", "{}'d go."}) {
+            for (const auto& [word, sounds] : {std::pair<std::string, std::string>{"radio", radio}, {"apple", apple}}) {
+                std::string spelled = sentence, marked = sentence;
+                for (size_t i; (i = spelled.find("{}")) != std::string::npos;) spelled.replace(i, 2, word);
+                for (size_t i; (i = marked.find("{}")) != std::string::npos;)
+                    marked.replace(i, 2, "[anything](/" + sounds + "/)");
+                require(ph.phonemize(marked) == ph.phonemize(spelled), "mark: " + marked);
+            }
+        }
+        // eSpeak respells some words before these, so compare with the word alone.
+        for (const std::string ending : {"'ll come.", "'re here.", "'ve gone."}) {
+            const auto ids = ph.phonemize("[anything](/" + radio + "/)" + ending);
+            const auto word = ph.phonemize("radio");
+            require(ids.size() > word.size() && std::equal(word.begin(), word.end() - 1, ids.begin()),
+                    "mark before " + ending);
+        }
+        require(ph.phonemize("[x](/ɹˈeɪ_dˈeɪ/)") == ph.phonemize("[x](/ɹˈeɪ dˈeɪ/)"), "joined mark");
+        require(ph.phonemize("The [big_radio](/#/) played.") == ph.phonemize("The big radio played."),
+                "unknown symbols read the word");
+        require(ph.phonemize("[radio](/#/) and azoom") == ph.phonemize("radio and azoom"), "stand-in in text");
+        for (const std::string plain : {"[radio]", "[radio](page)", "[](/a/)", "[radio](//)", "[radio](/a"})
+            require(!ph.phonemize(plain).empty(), "not a mark: " + plain);
         const auto original = ph.phonemize("After a long walk through the garden.");
         for (const auto* language : {"en-us", "en-gb", "es", "fr", "hi", "it", "pt-BR"}) {
             require(ph.select_voice(language), std::string("switch to ") + language);
