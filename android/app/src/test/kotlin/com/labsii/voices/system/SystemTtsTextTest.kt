@@ -33,6 +33,41 @@ class SystemTtsTextTest {
     }
 
     @Test
+    fun `a phoneme mark is never split`() {
+        val mark = "[Avada Kedavra](/ɐvˈɑːdə kɪdˈɑːvɹə/)"
+        val joined = mark.replace(' ', '_')
+        assertEquals(listOf("He cried $joined!", "Then left."),
+            SystemTtsText.chunks("He cried $mark! Then left.", Locale.ENGLISH))
+        for (words in 50..64) {
+            val chunks = SystemTtsText.chunks("word ".repeat(words) + mark + " word".repeat(60), Locale.ENGLISH)
+            assertTrue(chunks.all { it.length <= 320 })
+            assertEquals(1, chunks.count { joined in it })
+        }
+    }
+
+    @Test
+    fun `no sentence ends inside a phoneme mark`() {
+        for (mark in listOf("[St. John](/sˈɪndʒən/)", "[What? No!](/wˈʌt? nˈoʊ!/)", "[J. K. Potter](/dʒˈeɪ. kˈeɪ. pˈɑːɾɚ/)")) {
+            assertEquals(listOf("Then ${mark.replace(' ', '_')} spoke.", "He left."),
+                SystemTtsText.chunks("Then $mark spoke. He left.", Locale.US))
+        }
+    }
+
+    @Test
+    fun `a long link is still cut at spaces`() {
+        val text = "[" + "word ".repeat(80) + "end](/about/)"
+        val chunks = SystemTtsText.chunks(text, Locale.ENGLISH)
+        assertTrue(chunks.all { it.length <= 320 })
+        assertEquals(text, chunks.joinToString(" "))
+    }
+
+    @Test
+    fun `other brackets keep their spaces`() {
+        val text = "See [the note](page two) and [a b] (/c d/)."
+        assertEquals(listOf(text), SystemTtsText.chunks(text, Locale.ENGLISH))
+    }
+
+    @Test
     fun `reported Alice sentence is bounded at a clause without losing text`() {
         val text = "but when the Rabbit actually took a watch out of its waistcoat-pocket, and looked at it, " +
             "and then hurried on, Alice started to her feet, for it flashed across her mind that she had " +

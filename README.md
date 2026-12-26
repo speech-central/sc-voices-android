@@ -40,6 +40,7 @@ See [RELEASE_NOTES.md](RELEASE_NOTES.md) for fixes and validation limits.
 - Speech rates from 0.5× to 6× for playback and file export. Above 1.35×, the Android engine forms phonemes at 1.35× and shortens the pitch contour and decoder features together to match the requested timing up to 2×. For longer inputs that would exceed the decoder frame limit, it keeps the original timing path. Above 2×, pitch-preserving time compression applies to the 2× audio as before.
 - Request-scoped cooperative cancellation with a bounded worker-retirement fallback
 - Kokoro-82M C++/OpenCL source and kernels from adreno-llms
+- Exact pronunciations: `[Patronus](/pətɹˈoʊnəs/)` in the text speaks the word from the phonemes between the slashes. See [phoneme marks](docs/PHONEME_MARKS.md)
 - Build-time eSpeak NG phonemizer with restored clause-ending punctuation, and CLBlast integration
 - Credits and license texts inside the application
 

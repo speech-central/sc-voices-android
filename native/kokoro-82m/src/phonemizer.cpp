@@ -220,6 +220,93 @@ std::string clause_punctuation(const std::string& text, size_t consumed_begin,
     return punctuation;
 }
 
+// Text -> IPA in the current eSpeak voice, with clause punctuation restored.
+std::string text_to_ipa(const std::string& text) {
+    // phonememode bit 1 (0x02) = IPA UTF-8 output; espeak still emits a space at
+    // word boundaries (matched against the vocab space token, id 16).
+    std::string phonemes;
+    const char* text_c = text.c_str();
+    const void* inptr = static_cast<const void*>(text_c);
+    while (inptr != nullptr) {
+        const size_t consumed_begin = static_cast<const char*>(inptr) - text_c;
+        const char* clause =
+            espeak_TextToPhonemes(&inptr, espeakCHARS_UTF8, /*phonememode=*/0x02);
+        if (clause && *clause) {
+            if (!phonemes.empty()) phonemes += ' ';
+            phonemes += clause;
+            // The IPA API omits punctuation. Restore the actual clause ending
+            // for Kokoro's learned prosody, without splitting synthesis further.
+            phonemes += clause_punctuation(text, consumed_begin, inptr);
+        }
+    }
+    return phonemes;
+}
+
+// ---------------------------------------------------------------------------
+// Phoneme marks: [word](/phonemes/), the notation of Kokoro's own G2P (misaki).
+//
+// eSpeak reads the whole sentence with a stand-in word where each mark is, and
+// the stand-in's phonemes are then replaced by the given ones. Phonemizing the
+// text on either side separately would change it: a lone "a" becomes the letter
+// name, "to" its strong form, and clause punctuation is lost.
+// ---------------------------------------------------------------------------
+
+struct PhonemeMark {
+    size_t begin = 0, end = 0;   // byte range of the whole mark
+    std::string word, phonemes;
+};
+
+bool next_mark(const std::string& text, size_t from, PhonemeMark& out) {
+    for (size_t open = text.find('[', from); open != std::string::npos;
+         open = text.find('[', open + 1)) {
+        const size_t close = text.find_first_of("[]", open + 1);
+        if (close == std::string::npos) return false;
+        if (close == open + 1 || text.compare(close, 3, "](/") != 0) continue;
+        const size_t slash = text.find('/', close + 3);
+        if (slash == std::string::npos) return false;
+        if (slash == close + 3 || text.compare(slash, 2, "/)") != 0) continue;
+        out.begin = open;
+        out.end = slash + 2;
+        out.word = text.substr(open + 1, close - open - 1);
+        out.phonemes = text.substr(close + 3, slash - close - 3);
+        // The app joins a mark's words with '_' so no text splitter can cut it.
+        std::replace(out.word.begin(), out.word.end(), '_', ' ');
+        std::replace(out.phonemes.begin(), out.phonemes.end(), '_', ' ');
+        return true;
+    }
+    return false;
+}
+
+// Length of the stress mark (U+02C8, U+02CC) at i, or 0.
+size_t stress_len(const std::string& s, size_t i) {
+    return s.compare(i, 2, "\xcb\x88") == 0 || s.compare(i, 2, "\xcb\x8c") == 0 ? 2 : 0;
+}
+
+// End of key in ipa if it starts at i, ignoring stress (which depends on the
+// sentence), or npos.
+size_t match_end(const std::string& ipa, size_t i, const std::string& key) {
+    size_t k = 0;
+    while (true) {
+        while (k < key.size() && stress_len(key, k)) k += stress_len(key, k);
+        if (k == key.size()) return i;
+        while (i < ipa.size() && stress_len(ipa, i)) i += stress_len(ipa, i);
+        if (i >= ipa.size() || ipa[i++] != key[k++]) return std::string::npos;
+    }
+}
+
+bool starts_with_vowel(const std::string& phonemes) {
+    size_t i = 0;
+    while (i < phonemes.size() && stress_len(phonemes, i)) i += stress_len(phonemes, i);
+    if (i >= phonemes.size()) return false;
+    static const std::set<std::string> vowels = {
+        "a", "e", "i", "o", "u", "y", "æ", "ɐ", "ɑ", "ɒ", "ɔ", "ə", "ɚ", "ɛ", "ɜ",
+        "ɝ", "ɞ", "ɘ", "ɤ", "ɨ", "ɪ", "ɯ", "ɵ", "ʉ", "ʊ", "ʌ", "ʏ", "ø", "œ", "ɶ",
+        "ᵻ",
+        "A", "I", "O", "Q", "W", "Y", "ᵊ",  // Kokoro's own diphthong symbols
+    };
+    return vowels.count(phonemes.substr(i, utf8_len(phonemes[i]))) != 0;
+}
+
 }  // namespace
 
 Phonemizer::~Phonemizer() {
@@ -295,27 +382,70 @@ bool Phonemizer::init(const std::string& espeak_data_parent,
     return true;
 }
 
+bool Phonemizer::known(const std::string& phonemes) const {
+    for (size_t i = 0; i < phonemes.size();) {
+        const std::string symbol = phonemes.substr(i, utf8_len(phonemes[i]));
+        if (std::none_of(vocab_.begin(), vocab_.end(),
+                         [&](const auto& kv) { return kv.first == symbol; })) return false;
+        i += symbol.size();
+    }
+    return phonemes.find_first_not_of(' ') != std::string::npos;
+}
+
+std::string Phonemizer::to_phonemes(const std::string& text) const {
+    PhonemeMark mark;
+    if (!next_mark(text, 0, mark)) return text_to_ipa(text);
+
+    // Invented words, so ordinary text cannot contain them. Which one depends on
+    // the first given sound, because it changes the word before ("the", "a").
+    // They end in a consonant, as British English adds a linking r after "-a",
+    // and keep their sounds before 's, 'll, 'd, 're and 've.
+    static const std::string kVowelWord = "azoom", kConsonantWord = "fazoom";
+    std::string marked, plain;   // plain: every mark reduced to its word
+    std::vector<PhonemeMark> used;
+    size_t at = 0;
+    do {
+        const std::string before = text.substr(at, mark.begin - at);
+        marked += before;
+        plain += before + mark.word;
+        if (known(mark.phonemes)) {
+            marked += starts_with_vowel(mark.phonemes) ? kVowelWord : kConsonantWord;
+            used.push_back(mark);
+        } else {
+            marked += mark.word;   // not phonemes Kokoro has: read the word
+        }
+        at = mark.end;
+    } while (next_mark(text, at, mark));
+    marked += text.substr(at);
+    plain += text.substr(at);
+    if (used.empty() || plain.find(kVowelWord) != std::string::npos) return text_to_ipa(plain);
+
+    const std::string vowel_key = text_to_ipa(kVowelWord);
+    const std::string consonant_key = text_to_ipa(kConsonantWord);
+    const std::string ipa = text_to_ipa(marked);
+    std::string out;
+    size_t next = 0;
+    for (size_t i = 0; i < ipa.size();) {
+        if (next < used.size()) {
+            const bool vowel = starts_with_vowel(used[next].phonemes);
+            const size_t end = match_end(ipa, i, vowel ? vowel_key : consonant_key);
+            if (end != std::string::npos) {
+                out += used[next++].phonemes;
+                i = end;
+                continue;
+            }
+        }
+        out += ipa[i++];
+    }
+    // A stand-in eSpeak changed or merged: read the words rather than lose any.
+    return next == used.size() ? out : text_to_ipa(plain);
+}
+
 std::vector<int32_t> Phonemizer::phonemize(const std::string& text) const {
     std::vector<int32_t> ids;
     if (!ready_ || text.empty()) return ids;
 
-    // phonememode bit 1 (0x02) = IPA UTF-8 output; espeak still emits a space at
-    // word boundaries (matched against the vocab space token, id 16).
-    std::string phonemes;
-    const char* text_c = text.c_str();
-    const void* inptr = static_cast<const void*>(text_c);
-    while (inptr != nullptr) {
-        const size_t consumed_begin = static_cast<const char*>(inptr) - text_c;
-        const char* clause =
-            espeak_TextToPhonemes(&inptr, espeakCHARS_UTF8, /*phonememode=*/0x02);
-        if (clause && *clause) {
-            if (!phonemes.empty()) phonemes += ' ';
-            phonemes += clause;
-            // The IPA API omits punctuation. Restore the actual clause ending
-            // for Kokoro's learned prosody, without splitting synthesis further.
-            phonemes += clause_punctuation(text, consumed_begin, inptr);
-        }
-    }
+    const std::string phonemes = to_phonemes(text);
 
     static std::set<std::string> warned;
     ids.push_back(pad_id_);
