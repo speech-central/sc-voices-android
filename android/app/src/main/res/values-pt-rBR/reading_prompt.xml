@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">A leitura pode parar quando a tela se apagar. Esse ajuste opcional pode evitar interrupções e aumentar o consumo de bateria.</string>
+    <string name="reading_settings">Abrir configurações</string>
+    <string name="reading_later">Agora não</string>
+</resources>

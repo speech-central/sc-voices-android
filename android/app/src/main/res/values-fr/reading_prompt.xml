@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">La lecture peut s’interrompre lorsque l’écran s’éteint. Ce réglage facultatif peut éviter les coupures et augmenter la consommation d’énergie.</string>
+    <string name="reading_settings">Ouvrir les paramètres</string>
+    <string name="reading_later">Plus tard</string>
+</resources>

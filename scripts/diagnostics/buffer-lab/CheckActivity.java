@@ -63,7 +63,7 @@ public final class CheckActivity extends Activity {
         if(bars!=null)bars.setSystemBarsAppearance(
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
             WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-        text(page,"SC KOKORO    /    1.0.4",13,BLUE,true);
+        text(page,"SC KOKORO    /    1.0.6",13,BLUE,true);
         text(page,"Speech Central simulator",26,INK,true);
         text(page,"Finish setup in the preview first. This silent test makes one request at a time and simulates playback from a 30-second buffer. It measures timing. Battery use requires a separate test.",16,MUTED,false);
         LinearLayout panel=new LinearLayout(this);

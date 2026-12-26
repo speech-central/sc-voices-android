@@ -1,0 +1,5 @@
+<resources>
+    <string name="reading_prompt_body">La lettura potrebbe interrompersi a schermo spento. Questa modifica facoltativa può evitare interruzioni e aumentare il consumo della batteria.</string>
+    <string name="reading_settings">Apri impostazioni</string>
+    <string name="reading_later">Non ora</string>
+</resources>

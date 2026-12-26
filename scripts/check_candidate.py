@@ -10,7 +10,7 @@ app = root / 'android/app'
 main = app / 'src/main'
 src = main / 'kotlin/com/labsii/voices'
 gradle = (app / 'build.gradle.kts').read_text()
-for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.4"', 'versionCode = 113',
+for setting in ('applicationId = "com.labsii.voices"', 'versionName = "1.0.6"', 'versionCode = 115',
                 'applicationIdSuffix = ".preview"', 'applicationIdSuffix = ".debug"',
                 'initWith(getByName("release"))', 'isMinifyEnabled = true'):
     assert setting in gradle, setting
@@ -49,3 +49,11 @@ assert all('WindowInsets.Type.'+item+'()' in safe for item in ('systemBars','dis
 assert 'if (BuildConfig.DEBUG) addView(diagnosticsButton()' in (src/'MainActivity.kt').read_text()
 assert 'if (diagnosticsEnabled) put("NNOPT_DIAGNOSTICS", "1")' in (src/'runner/KokoroSession.kt').read_text()
 print(f'Candidate source checks passed for packaging, manifest, insets, {len(locales)} localizations and diagnostics')
+
+prompts = list((main/'res').glob('values*/reading_prompt.xml'))
+assert len(prompts) == 6
+for prompt in prompts:
+    strings = {item.attrib['name']: item.text for item in ET.parse(prompt).getroot()}
+    assert all(strings[key] for key in ('reading_prompt_body', 'reading_settings', 'reading_later'))
+assert 'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS' not in (main/'AndroidManifest.xml').read_text()
+print('Background reading resources and permission checks passed')
