@@ -93,22 +93,40 @@ int main(int argc, char** argv) {
                 for (size_t i; (i = spelled.find("{}")) != std::string::npos;) spelled.replace(i, 2, word);
                 for (size_t i; (i = marked.find("{}")) != std::string::npos;)
                     marked.replace(i, 2, "[anything](/" + sounds + "/)");
-                require(ph.phonemize(marked) == ph.phonemize(spelled), "mark: " + marked);
+                require(ph.phonemize(marked, true) == ph.phonemize(spelled), "mark: " + marked);
             }
         }
         // eSpeak respells some words before these, so compare with the word alone.
         for (const std::string ending : {"'ll come.", "'re here.", "'ve gone."}) {
-            const auto ids = ph.phonemize("[anything](/" + radio + "/)" + ending);
+            const auto ids = ph.phonemize("[anything](/" + radio + "/)" + ending, true);
             const auto word = ph.phonemize("radio");
             require(ids.size() > word.size() && std::equal(word.begin(), word.end() - 1, ids.begin()),
                     "mark before " + ending);
         }
-        require(ph.phonemize("[x](/ɹˈeɪ_dˈeɪ/)") == ph.phonemize("[x](/ɹˈeɪ dˈeɪ/)"), "joined mark");
-        require(ph.phonemize("The [big_radio](/#/) played.") == ph.phonemize("The big radio played."),
+        require(ph.phonemize("[x](/ɹˈeɪ_dˈeɪ/)", true) == ph.phonemize("[x](/ɹˈeɪ dˈeɪ/)", true), "joined mark");
+        require(ph.phonemize("The [big_radio](/#/) played.", true) == ph.phonemize("The big radio played."),
                 "unknown symbols read the word");
-        require(ph.phonemize("[radio](/#/) and azoom") == ph.phonemize("radio and azoom"), "stand-in in text");
+        require(ph.phonemize("[radio](/#/) and azoom", true) == ph.phonemize("radio and azoom"), "stand-in in text");
         for (const std::string plain : {"[radio]", "[radio](page)", "[](/a/)", "[radio](//)", "[radio](/a"})
-            require(!ph.phonemize(plain).empty(), "not a mark: " + plain);
+            require(!ph.phonemize(plain, true).empty(), "not a mark: " + plain);
+        // Text that sounds like a stand-in, however it is spelled, must not take a
+        // mark's phonemes or leave the stand-in to be spoken.
+        for (const std::string other : {"azoom", "Azoom", "AZOOM", "Azoome", "Fazoom", "FAZOOM", "Bazooms"}) {
+            for (const std::string& sounds : {radio, apple}) {
+                const std::string mark = "[music](/" + sounds + "/)";
+                require(ph.phonemize(other + " and " + mark + " came.", true) ==
+                            ph.phonemize(other + " and music came."), "sounds like a stand-in, before: " + other);
+                require(ph.phonemize("The " + mark + " and " + other + " came.", true) ==
+                            ph.phonemize("The music and " + other + " came."), "sounds like a stand-in, after: " + other);
+            }
+            require(ph.phonemize("The [" + other + "](/" + radio + "/) came.", true) ==
+                        ph.phonemize("The radio came."), "the marked word itself: " + other);
+        }
+        require(ph.phonemize("A zoom to the [music](/" + radio + "/) came.", true) ==
+                    ph.phonemize("A zoom to the radio came."), "two words are not a stand-in");
+        // Off by default: the same reading as if marks did not exist.
+        require(ph.phonemize("The [music](/" + radio + "/) came.") !=
+                    ph.phonemize("The [music](/" + radio + "/) came.", true), "marks are off by default");
         const auto original = ph.phonemize("After a long walk through the garden.");
         for (const auto* language : {"en-us", "en-gb", "es", "fr", "hi", "it", "pt-BR"}) {
             require(ph.select_voice(language), std::string("switch to ") + language);

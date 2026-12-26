@@ -396,7 +396,7 @@ std::string Phonemizer::to_phonemes(const std::string& text) const {
     PhonemeMark mark;
     if (!next_mark(text, 0, mark)) return text_to_ipa(text);
 
-    // Invented words, so ordinary text cannot contain them. Which one depends on
+    // Invented words, unlikely in ordinary text. Which one depends on
     // the first given sound, because it changes the word before ("the", "a").
     // They end in a consonant, as British English adds a linking r after "-a",
     // and keep their sounds before 's, 'll, 'd, 're and 've.
@@ -418,7 +418,7 @@ std::string Phonemizer::to_phonemes(const std::string& text) const {
     } while (next_mark(text, at, mark));
     marked += text.substr(at);
     plain += text.substr(at);
-    if (used.empty() || plain.find(kVowelWord) != std::string::npos) return text_to_ipa(plain);
+    if (used.empty()) return text_to_ipa(plain);
 
     const std::string vowel_key = text_to_ipa(kVowelWord);
     const std::string consonant_key = text_to_ipa(kConsonantWord);
@@ -426,26 +426,30 @@ std::string Phonemizer::to_phonemes(const std::string& text) const {
     std::string out;
     size_t next = 0;
     for (size_t i = 0; i < ipa.size();) {
-        if (next < used.size()) {
-            const bool vowel = starts_with_vowel(used[next].phonemes);
-            const size_t end = match_end(ipa, i, vowel ? vowel_key : consonant_key);
-            if (end != std::string::npos) {
-                out += used[next++].phonemes;
-                i = end;
-                continue;
-            }
+        // The longer key first: it ends in the shorter one.
+        size_t end = match_end(ipa, i, consonant_key);
+        const bool vowel = end == std::string::npos;
+        if (vowel) end = match_end(ipa, i, vowel_key);
+        if (end == std::string::npos) {
+            out += ipa[i++];
+            continue;
         }
-        out += ipa[i++];
+        // Something else in the text sounds like a stand-in, whatever its spelling,
+        // so which match is the mark is a guess. Read the words instead.
+        if (next == used.size() || vowel != starts_with_vowel(used[next].phonemes))
+            return text_to_ipa(plain);
+        out += used[next++].phonemes;
+        i = end;
     }
     // A stand-in eSpeak changed or merged: read the words rather than lose any.
     return next == used.size() ? out : text_to_ipa(plain);
 }
 
-std::vector<int32_t> Phonemizer::phonemize(const std::string& text) const {
+std::vector<int32_t> Phonemizer::phonemize(const std::string& text, bool phoneme_marks) const {
     std::vector<int32_t> ids;
     if (!ready_ || text.empty()) return ids;
 
-    const std::string phonemes = to_phonemes(text);
+    const std::string phonemes = phoneme_marks ? to_phonemes(text) : text_to_ipa(text);
 
     static std::set<std::string> warned;
     ids.push_back(pad_id_);

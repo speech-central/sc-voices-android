@@ -34,7 +34,7 @@ internal object KokoroProtocol {
 
     fun say(
         id: Long, rate: Float, text: String, pitch: Float = 1f, voice: KokoroVoiceSpec? = null,
-        energy: EnergyPreference = EnergyPreference.HIGH,
+        energy: EnergyPreference = EnergyPreference.HIGH, phonemeMarks: Boolean = false,
     ): String {
         require(id > 0)
         val clean = text.replace(Regex("[\\r\\n\\u0000]+"), " ").trim()
@@ -43,8 +43,9 @@ internal object KokoroProtocol {
         val adjustedPitch = KokoroPitch.effective(pitch)
         val header = "%d %.3f %s".format(Locale.ROOT, id, speed, adjustedPitch.toString())
         val verb = if (voice == null) "SAY" else "SAYV"
-        val frame = if (energy == EnergyPreference.HIGH) "$verb $header" else
-            "${verb}E $header ${energy.code}"
+        val marks = if (phonemeMarks) "M" else ""
+        val frame = if (energy == EnergyPreference.HIGH) "$verb$marks $header" else
+            "${verb}E$marks $header ${energy.code}"
         if (voice == null) return "$frame $clean"
         require(voice in KokoroVoices.all)
         return "$frame ${voice.id} ${voice.phonemizerVoice} $clean"

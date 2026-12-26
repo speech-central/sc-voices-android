@@ -37,9 +37,9 @@ class SystemTtsTextTest {
         val mark = "[Avada Kedavra](/ɐvˈɑːdə kɪdˈɑːvɹə/)"
         val joined = mark.replace(' ', '_')
         assertEquals(listOf("He cried $joined!", "Then left."),
-            SystemTtsText.chunks("He cried $mark! Then left.", Locale.ENGLISH))
+            SystemTtsText.chunks("He cried $mark! Then left.", Locale.ENGLISH, true))
         for (words in 50..64) {
-            val chunks = SystemTtsText.chunks("word ".repeat(words) + mark + " word".repeat(60), Locale.ENGLISH)
+            val chunks = SystemTtsText.chunks("word ".repeat(words) + mark + " word".repeat(60), Locale.ENGLISH, true)
             assertTrue(chunks.all { it.length <= 320 })
             assertEquals(1, chunks.count { joined in it })
         }
@@ -49,14 +49,14 @@ class SystemTtsTextTest {
     fun `no sentence ends inside a phoneme mark`() {
         for (mark in listOf("[St. John](/sˈɪndʒən/)", "[What? No!](/wˈʌt? nˈoʊ!/)", "[J. K. Potter](/dʒˈeɪ. kˈeɪ. pˈɑːɾɚ/)")) {
             assertEquals(listOf("Then ${mark.replace(' ', '_')} spoke.", "He left."),
-                SystemTtsText.chunks("Then $mark spoke. He left.", Locale.US))
+                SystemTtsText.chunks("Then $mark spoke. He left.", Locale.US, true))
         }
     }
 
     @Test
     fun `a long link is still cut at spaces`() {
         val text = "[" + "word ".repeat(80) + "end](/about/)"
-        val chunks = SystemTtsText.chunks(text, Locale.ENGLISH)
+        val chunks = SystemTtsText.chunks(text, Locale.ENGLISH, true)
         assertTrue(chunks.all { it.length <= 320 })
         assertEquals(text, chunks.joinToString(" "))
     }
@@ -64,6 +64,12 @@ class SystemTtsTextTest {
     @Test
     fun `other brackets keep their spaces`() {
         val text = "See [the note](page two) and [a b] (/c d/)."
+        assertEquals(listOf(text), SystemTtsText.chunks(text, Locale.ENGLISH, true))
+    }
+
+    @Test
+    fun `a phoneme mark is ordinary text unless asked for`() {
+        val text = "He cried [Avada Kedavra](/ɐvˈɑːdə kɪdˈɑːvɹə/)!"
         assertEquals(listOf(text), SystemTtsText.chunks(text, Locale.ENGLISH))
     }
 
