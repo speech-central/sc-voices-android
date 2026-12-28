@@ -17,6 +17,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "AdrenoMmsSystemTts"
+rootProject.name = "SC_Kokoro"
 include(":app")
 
