@@ -17,10 +17,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 
 internal data class SpeechSample(val audioMs: Long, val elapsedMs: Long) {
+    val speed get() = audioMs.toDouble() / elapsedMs
+
     fun readingEstimateRes(): Int {
-        val speed = audioMs.toDouble() / elapsedMs
         return when {
-            speed >= 1.25 -> com.labsii.voices.R.string.estimate_fast
+            speed >= FAST_SPEED -> com.labsii.voices.R.string.estimate_fast
             speed >= 1.0 -> com.labsii.voices.R.string.estimate_near
             speed >= 0.8 -> com.labsii.voices.R.string.estimate_slow
             else -> com.labsii.voices.R.string.estimate_export
@@ -28,6 +29,8 @@ internal data class SpeechSample(val audioMs: Long, val elapsedMs: Long) {
     }
 
     companion object {
+        const val FAST_SPEED = 1.25
+
         fun valid(audioMs: Long?, elapsedMs: Long?): SpeechSample? =
             if (audioMs != null && audioMs > 0 && elapsedMs != null && elapsedMs > 0)
                 SpeechSample(audioMs, elapsedMs) else null

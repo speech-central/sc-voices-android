@@ -3,8 +3,8 @@ package com.labsii.voices.system
 
 import android.content.Context
 
-internal class TimingStore(context: Context) : BufferPolicy.Store {
-    private val prefs = context.getSharedPreferences("reading-cost-v1", Context.MODE_PRIVATE)
+internal class TimingStore(context: Context, name: String = "reading-cost-v1") : BufferPolicy.Store {
+    private val prefs = context.getSharedPreferences(name, Context.MODE_PRIVATE)
     override fun read(key: String): List<Double> = runCatching {
         val fields = prefs.getString(key, null)?.split(',') ?: return emptyList()
         val age = System.currentTimeMillis() - fields.first().toLong()

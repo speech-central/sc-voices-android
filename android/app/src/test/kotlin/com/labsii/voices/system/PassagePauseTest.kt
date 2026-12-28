@@ -58,4 +58,29 @@ class PassagePauseTest {
         assertArrayEquals(silence(25) + speech + silence(55), PassagePause("test,", 2f, false).process(input))
         assertArrayEquals(silence(20) + speech + silence(20), PassagePause("test", 6f, false).process(input))
     }
+
+    @Test fun limitedModeLeavesOrdinaryChunksAndStandaloneCommasUntouched() {
+        for (suffix in listOf("", ")", ";", ":", "—", "…", "!", "?", ".")) {
+            val p = PassagePause("Text$suffix", 1f, false, PausePolicy.Mode.COMMA_ONLY)
+            assertSame(input, p.process(input))
+        }
+        assertSame(input, PassagePause("Bullet,", 1f, true, PausePolicy.Mode.COMMA_ONLY).process(input))
+    }
+
+    @Test fun limitedModeTrimsOnlyExcessCommaTails() {
+        for (suffix in listOf(",", "，", "、", "،", ",)”   ")) {
+            val p = PassagePause("Text$suffix", 1f, false, PausePolicy.Mode.COMMA_ONLY)
+            assertArrayEquals(suffix, silence(300) + speech + silence(110), p.process(input))
+        }
+        val fast = PassagePause("Text,", 2f, false, PausePolicy.Mode.COMMA_ONLY)
+        assertArrayEquals(silence(300) + speech + silence(55), fast.process(input))
+        val short = speech + silence(20)
+        assertSame(short, PassagePause("Text,", 1f, false, PausePolicy.Mode.COMMA_ONLY).process(short))
+    }
+
+    @Test fun limitedModePreservesJoinsBetweenNativeBlocks() {
+        val p = PassagePause("Text,", 1f, false, PausePolicy.Mode.COMMA_ONLY)
+        val audio = p.process(input) + p.process(input) + p.process(input)
+        assertArrayEquals(input + input + silence(300) + speech + silence(110), audio)
+    }
 }
