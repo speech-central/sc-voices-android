@@ -1,4 +1,20 @@
-# SC Kokoro 1.0.6 (115)
+# SC Kokoro 1.0.8 (117)
+
+## Adaptive pause checks
+
+1. Try the SM-X210 and a faster phone with Heart at 1×. Complete setup and compare the same passage before and after a two-minute idle gap. In a debug build, filter Logcat for `KOKORO_PAUSE` and ignore lines with `setup=true`.
+2. Queue “She stopped,” then “and listened.” as separate requests. Send `standalone=false` on the first one. Both modes can shorten a long trailing pause after the comma. Repeat with the parameter omitted or true to verify that the whole final tail remains.
+3. Repeat with “She stopped” and with “She stopped —” as the first request. In `COMMA_ONLY` mode the engine preserves the original audio at both ends. In `FULL` mode, check for shorter excessive gaps and intact consonants. Also try a sentence longer than 320 characters with a comma near character 280.
+4. Read several normal sentences with the screen on. Switch voices, pitch and rate without leaving a two-minute gap. Check that the logged mode stays fixed. After at least three qualifying HIGH chunks at one rate, wait two minutes and resume at that rate. Compare the new choice with the median measured speed. Restart the service without clearing data and repeat.
+5. Repeat with an existing installation after an update. Try a cancellation, then locked LOW reading. Verify that these requests do not change the next decision. Check file synthesis and playback separately.
+
+## GPU regression check
+
+Compare the installed production engine and preview on the same tablet. Match voice, speed, pitch, battery permissions and screen state. Warm each engine once. Alternate the order over four runs of the same long passage. Compare median synthesis or file export time, since playback duration at a fixed rate can hide a speed change. Check cold first speech separately.
+
+Try short dialogue, long sentences and stop/restart with Heart and a male voice. Repeat at the usual reading rate with pitch adjustment and the screen locked. Check for missing words, new pauses, crashes and increasing memory across repeated passages. Treat differences within run-to-run variation as inconclusive.
+
+## Background reading prompt
 
 On a non-exempt Samsung or Xiaomi device, verify the prompt appears after testing. Dismiss and reopen to confirm it stays dismissed. Choose Edit, open settings, grant the exemption and verify the refreshed status. Repeat with an already exempt device and an unrestricted non-target device to verify no automatic prompt.
 
@@ -6,13 +22,9 @@ On a non-exempt Samsung or Xiaomi device, verify the prompt appears after testin
 
 Use Speech Central with variable pitch and future deadlines. After calibration, check a short sentence with ample buffer. Only allow LOW with the screen fully off and the keyguard showing. Wake to the lock screen, then unlock. Check the next chunk after each transition. Repeat with no deadline and with an expired deadline. Both must prevent LOW.
 
-## Pause checks
-
-Compare a multi-sentence paragraph with the same sentences queued separately. Include a sentence longer than 320 characters with a comma near character 280. Listen for clipped onsets and excessive pauses at 1× and your usual speed. For a bullet ending in a comma, compare omitted and true (identical tail policy) with false (shorter if excess silence exists). Confirm the narration benefit appears before the funding note.
-
 ## Automatic power selection on the SM-X210
 
-1. Install the preview. If the debug certificate differs, remove only the previous preview first. Open **SC Kokoro 1.0.6**, finish setup if prompted and check the Speech Central card and its controlled-test qualification.
+1. Install the preview. If the debug certificate differs, remove only the previous preview first. Open **SC Kokoro 1.0.8**, finish setup if prompted and check the Speech Central card and its controlled-test qualification.
 2. Install [SC Buffer Lab](scripts/diagnostics/buffer-lab/README.md) separately. Allow notifications. Tap **Run buffer test** and leave the screen on for the first two requests. At **Lock the screen now** press the power button once. Wait for the completion notification before waking the tablet.
 3. Tap **Copy results**. Check for an interactive HIGH with a large deadline, HIGH without a deadline and for expired requests, an accepted LOW with sufficient time, and a return to HIGH as the virtual buffer shrinks. Look for gaps, rejected hints, missing reports, or LOW outside the allowed state. The number of LOW selections depends on measurements.
 4. Optionally run **Run optional wake test**. Follow the lock prompt and wake the tablet about five seconds later. Check for LOW followed by HIGH within a single request. The first chunk can finish at LOW after the screen wakes.
@@ -23,7 +35,7 @@ The lab makes temporary speech files without speaker playback. It checks the pol
 
 ## Listening regression test on the SM-X210
 
-Install the preview APK and select **SC Kokoro 1.0.6** in Speech Central. The package is `com.labsii.voices.preview`. It can coexist with the Play Store app. If Android reports a signing conflict with an older preview, building from source with your existing debug key lets you retain its settings.
+Install the preview APK and select **SC Kokoro 1.0.8** in Speech Central. The package is `com.labsii.voices.preview`. It can coexist with the Play Store app. If Android reports a signing conflict with an older preview, building from source with your existing debug key lets you retain its settings.
 
 Use Heart (`af_heart`) at neutral pitch with compatibility set to **Automatic**. Compare the same text in the official app and the candidate. Start at **160%** and **200%**.
 
@@ -41,14 +53,14 @@ Listen for missing consonants in “rabbit-hole”, blurred short words, cut-off
 | 136%, 160%, 200% | Check the transition just above the threshold and clarity at higher rates. |
 | 250%, 600% | Check that the existing extra compression still follows the requested speed. |
 
-Repeat a short sentence with a second voice and a changed pitch. Stop in the middle, resume and try a passage long enough to split. Check playback and file export. The candidate leaves silence handling unchanged. There is no silence setting or persistent energy override.
+Repeat a short sentence with a second voice and a changed pitch. Stop in the middle, resume and try a passage long enough to split. Check playback and file export. Pause selection is automatic. There is no silence setting or persistent energy override.
 
 ## Building and broader tablet checks
 
 1. Open `android/` in Android Studio. Select the **preview** build variant and build the APK. From the source root on macOS or Linux, `./build_android.sh preview` runs the build. The project needs the SDK, pinned NDK, JDK and dependencies described in [README.md](README.md).
-2. Install `android/app/build/outputs/apk/preview/app-preview.apk`. Open **SC Kokoro 1.0.6**. Its separate package uses the local debug certificate and the release optimizer. The model download, settings and battery exemption are independent of your other installations.
+2. Install `android/app/build/outputs/apk/preview/app-preview.apk`. Open **SC Kokoro 1.0.8**. Its separate package uses the local debug certificate and the release optimizer. The model download, settings and battery exemption are independent of your other installations.
 3. Finish setup on the SM-X210. Leave compatibility on **Automatic**. Expect standard mode. Check the text, the Speech Central link, bottom controls, status bar, navigation buttons and display cutout in portrait and landscape. Check credits and voice selection with large text.
-4. In Speech Central, select **SC Kokoro 1.0.6**. Check that all 41 voices load. Start with af_heart at 100% speed and pitch. Keep the same TTS client open and switch from Heart to Bella, British Alice, then back to Heart. Check the first word, accent and narrator after each change. Try a different language with matching text. Stop mid-sentence, restart and change voices again. Check that the first sentence plays once and playback resumes without duplicate audio.
+4. In Speech Central, select **SC Kokoro 1.0.8**. Check that all 41 voices load. Start with af_heart at 100% speed and pitch. Keep the same TTS client open and switch from Heart to Bella, British Alice, then back to Heart. Check the first word, accent and narrator after each change. Try a different language with matching text. Stop mid-sentence, restart and change voices again. Check that the first sentence plays once and playback resumes without duplicate audio.
 5. Repeat the earlier mixed-length passage at 115% with pitch variation, on battery and with the screen off. Include short dialogue and the long sentence that split. Verify the preview app's battery exemption before comparing results. Listen for pauses, cutoffs, distortion and pitch changes. Check file export as well.
 6. Switch to compatibility manually, synthesize a short clip, then return to Automatic. Confirm that no benchmark, trace, copy-report or export controls appear in the engine.
 
@@ -56,7 +68,7 @@ Repeat a short sentence with a second voice and a changed pitch. Stop in the mid
 
 After setup, close the reading client and allow the tablet to idle for several minutes. Reopen the client and time the first sentence, then repeat on the same connection. Close and reopen the client within a few seconds and try the same sentence again. Record the actual idle time and treat a quick restart separately from a start after inactivity. The system can keep cached data after either wait.
 
-For discovery only, enumerate voices and immediately shut down the TTS client. Rebind and request a different first voice. Check for a missing first sentence, duplicate audio, or a request that hangs. Use a debug build to confirm one native ready banner across voice changes on the same connection. In 1.0.6 it includes `protocol=3 build=1.0.6 sayv=1 energy=2`. Device setup runs separately.
+For discovery only, enumerate voices and immediately shut down the TTS client. Rebind and request a different first voice. Check for a missing first sentence, duplicate audio, or a request that hangs. Use a debug build to confirm one native ready banner across voice changes on the same connection. In 1.0.8 it includes `protocol=3 build=1.0.8 sayv=1 energy=2`. Device setup runs separately.
 
 ## Package choices
 

@@ -369,11 +369,31 @@ cl_mem Weights::get_buffer(const std::string& key, bool optional) {
         return nullptr;
     }
 
+    // Interleave groups of four halves for adjacent LSTM lanes. The source
+    // mapping stays unmodified. COPY_HOST_PTR consumes this staging area
+    // synchronously, so no second GPU weight buffer survives the upload.
+    auto* upload = mapped_ + meta.offset;
+#ifdef NNOPT_USE_FP16
+    std::vector<unsigned char> packed;
+    const auto suffix = key.rfind(".weight_hh_l0");
+    if (suffix != std::string::npos &&
+        (key.compare(suffix, std::string::npos, ".weight_hh_l0") == 0 ||
+         key.compare(suffix, std::string::npos, ".weight_hh_l0_reverse") == 0) &&
+        meta.shape.size() == 2 && meta.shape[1] == 256) {
+        if (meta.shape[0] != 1024 || meta.size_bytes != 1024 * 256 * 2) return nullptr;
+        packed.resize(meta.size_bytes);
+        for (int k = 0; k < 64; ++k)
+            for (int row = 0; row < 1024; ++row)
+                std::memcpy(packed.data() + 8 * (k * 1024 + row),
+                            upload + 8 * (row * 64 + k), 8);
+        upload = packed.data();
+    }
+#endif
     cl_int err;
     meta.buffer = tracked_clCreateBuffer(
         ctx_, CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR,
         meta.size_bytes,
-        mapped_ + meta.offset,
+        upload,
         &err, key.c_str()
     );
     if (err != CL_SUCCESS) {
@@ -389,7 +409,7 @@ cl_mem Weights::get_buffer(const std::string& key, bool optional) {
         (verify_mode == 1 && !_nnopt_roundtrip_verified_once); // verify first only
     if (should_verify) {
         const bool ok = _nnopt_verify_buffer_roundtrip(
-            ctx_, meta.buffer, mapped_ + meta.offset, meta.size_bytes, key.c_str()
+            ctx_, meta.buffer, upload, meta.size_bytes, key.c_str()
         );
         if (!ok) {
             // Tear down so the corrupt buffer doesn't propagate — the agent gets

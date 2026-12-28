@@ -538,9 +538,9 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
         char driver[512] = {};
         clGetDeviceInfo(device, CL_DRIVER_VERSION, sizeof(driver)-1, driver, nullptr);
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.3 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.8 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
 #else
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.3 sayv=1 energy=2 marks=1\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.8 sayv=1 energy=2 marks=1\n");
 #endif
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);

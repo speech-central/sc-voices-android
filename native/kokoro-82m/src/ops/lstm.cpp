@@ -20,6 +20,8 @@
 // biLSTM output: concat([h_forward, h_backward], axis=-1)  -> [T, 2*H]
 
 #include "opencl_context.h"
+#include "runtime_plan.h"
+#include "device_quirks.h"
 #include "weights.h"
 #include "debug_utils.h"
 #include "profiler.h"
@@ -43,10 +45,13 @@ static const char* k_lstm_src = R"CLC(
 #ifdef NNOPT_USE_FP16
   #pragma OPENCL EXTENSION cl_khr_fp16 : enable
   typedef half storage_t;
+  // Match Weights::get_buffer even when paired dispatch falls back.
+  #define HH_INDEX(r,k,h) ((h) == 256 ? (((k) >> 2)*4096 + 4*(r) + ((k)&3)) : (r)*(h)+(k))
   #define LOAD(p,i)    vload_half((i), (__global const half*)(p))
   #define STORE(p,i,v) vstore_half((float)(v), (i), (__global half*)(p))
 #else
   typedef float storage_t;
+  #define HH_INDEX(r,k,h) ((r)*(h)+(k))
   #define LOAD(p,i)    ((p)[(i)])
   #define STORE(p,i,v) ((p)[(i)] = (v))
 #endif
@@ -69,8 +74,7 @@ __kernel void lstm_step(__global const storage_t* Wx_row,     // [4H]
     for (int gate = 0; gate < 4; ++gate) {
         int row = gate * H + j;
         float s = (float)LOAD(Wx_row, row) + (float)LOAD(b_hh, row);
-        int wbase = row * H;
-        for (int k = 0; k < H; ++k) s += (float)LOAD(h_in, k) * (float)LOAD(W_hh, wbase + k);
+        for (int k = 0; k < H; ++k) s += (float)LOAD(h_in, k) * (float)LOAD(W_hh, HH_INDEX(row,k,H));
         pre[gate] = s;
     }
     float i_g = 1.0f / (1.0f + exp(-pre[0]));
@@ -102,8 +106,7 @@ __kernel void lstm_step_off(__global const storage_t* Wx,        // [T, 4H]
     for (int gate = 0; gate < 4; ++gate) {
         int row = gate * H + j;
         float s = (float)LOAD(Wx, wx_off + row) + (float)LOAD(b_hh, row);
-        int wbase = row * H;
-        for (int k = 0; k < H; ++k) s += (float)LOAD(h_prev, hprev_off + k) * (float)LOAD(W_hh, wbase + k);
+        for (int k = 0; k < H; ++k) s += (float)LOAD(h_prev, hprev_off + k) * (float)LOAD(W_hh, HH_INDEX(row,k,H));
         pre[gate] = s;
     }
     float i_g = 1.0f / (1.0f + exp(-pre[0]));
@@ -121,11 +124,24 @@ __kernel void lstm_step_off(__global const storage_t* Wx,        // [T, 4H]
 // launches (~0.5ms round-trip each). One workgroup of H=256 lanes; W_hh rows
 // are read with 4-wide native-half loads (the scalar vload_half path is ~16x
 // slower on this driver).
+#ifdef SC_PAIR_DIRECTIONS
+// Each work-group owns an entire time sequence and its own local state.
+// Group 1 traverses in reverse, but stores at the natural time index.
+__kernel void lstm_pair(__global const storage_t* wx0, __global const storage_t* wx1,
+                        __global const storage_t* w0,  __global const storage_t* w1,
+                        __global const storage_t* b0,  __global const storage_t* b1,
+                        __global storage_t* h_out, int T, int H) {
+    const int reverse = (int)get_group_id(0);
+    __global const storage_t* Wx   = reverse ? wx1 : wx0;
+    __global const storage_t* W_hh = reverse ? w1 : w0;
+    __global const storage_t* b    = reverse ? b1 : b0;
+#else
 __kernel void lstm_seq(__global const storage_t* Wx,      // [T, 4H] (b_ih+b_hh folded separately)
                        __global const storage_t* W_hh,    // [4H, H]
                        __global const storage_t* b,       // [4H]
                        __global storage_t* h_out,         // [T, H]
                        int T, int H, int reverse) {
+#endif
     int j = (int)get_local_id(0);
     __local float h_lds[256];
     float c = 0.0f;
@@ -143,7 +159,7 @@ __kernel void lstm_seq(__global const storage_t* Wx,      // [T, 4H] (b_ih+b_hh 
                 int wb = mul24(row, H);
                 for (int k = 0; k < H; k += 4) {
 #ifdef NNOPT_USE_FP16
-                    float4 wv = convert_float4(vload4(0, (__global const half*)W_hh + wb + k));
+                    float4 wv = convert_float4(vload4(0, (__global const half*)W_hh + (H == 256 ? k*1024 + 4*row : wb + k)));
 #else
                     float4 wv = vload4(0, (__global const float*)W_hh + wb + k);
 #endif
@@ -162,7 +178,11 @@ __kernel void lstm_seq(__global const storage_t* Wx,      // [T, 4H] (b_ih+b_hh 
         barrier(CLK_LOCAL_MEM_FENCE);   // everyone done reading old h
         if (j < H) {
             h_lds[j] = h_new;
+#ifdef SC_PAIR_DIRECTIONS
+            STORE(h_out, mad24(t * 2 + reverse, H, j), h_new);
+#else
             STORE(h_out, mad24(t, H, j), h_new);
+#endif
         }
         barrier(CLK_LOCAL_MEM_FENCE);   // new h visible before next step
     }
@@ -198,7 +218,7 @@ static bool ensure_built(OpenCLContext& cl_ctx) {
         "";
 #endif
     cl_device_id dev = cl_ctx.device();
-    g_lstm_prog = nnopt_build_program_cached(cl_ctx.context(), dev, k_lstm_src, opts, "lstm", &err);
+    g_lstm_prog = nnopt_build_program_cached(cl_ctx.context(), dev, k_lstm_src, opts, "lstm_hh4_v2", &err);
     if (!g_lstm_prog) return false;
     g_k_lstm_step = clCreateKernel(g_lstm_prog, "lstm_step", &err);
     g_k_lstm_step_off = clCreateKernel(g_lstm_prog, "lstm_step_off", &err);
@@ -341,12 +361,81 @@ static int run_lstm_direction(OpenCLContext& cl_ctx, Weights& weights, cl_comman
     return 0;
 }
 
+#ifdef NNOPT_USE_FP16
+// The original single-direction program stays available if the extra kernel
+// cannot be built or cannot run 256 lanes. Only the owner thread dispatches.
+static cl_kernel pair_kernel(OpenCLContext& ctx) {
+    struct PairKernel {
+        cl_kernel kernel = nullptr;
+        cl_context owner;
+        explicit PairKernel(OpenCLContext& c) : owner(c.context()) {
+            cl_int err = CL_SUCCESS;
+            auto program = nnopt_build_program_cached(c.context(), c.device(), k_lstm_src,
+                "-DNNOPT_USE_FP16=1 -DSC_PAIR_DIRECTIONS=1", "lstm_pair_hh4_v2", &err);
+            if (!program) return;
+            auto k = clCreateKernel(program, "lstm_pair", &err);
+            clReleaseProgram(program);
+            size_t limit = 0;
+            // Same local geometry as the working original, with a kernel-specific limit.
+            if (k && nnopt_kernel_local_fits(k, c.device()) &&
+                clGetKernelWorkGroupInfo(k, c.device(), CL_KERNEL_WORK_GROUP_SIZE,
+                    sizeof(limit), &limit, nullptr) == CL_SUCCESS && limit >= 256) {
+                kernel = k;
+            } else if (k) clReleaseKernel(k);
+        }
+        ~PairKernel() { if (kernel) clReleaseKernel(kernel); }
+    };
+    static thread_local PairKernel cached(ctx);
+    return cached.owner == ctx.context() ? cached.kernel : nullptr;
+}
+
+static int paired_lstm(OpenCLContext& ctx, Weights& model, cl_command_queue q,
+                       const std::string& prefix, cl_mem x, cl_mem out,
+                       int T, int input, int H, cl_kernel k) {
+    LstmBuffer wx[2], temp[2];
+    cl_mem args[7] = {nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, out};
+    for (int d = 0; d < 2; ++d) {
+        const std::string suffix = d ? "_reverse" : "";
+        auto wi = model.get_buffer(prefix + ".weight_ih_l0" + suffix);
+        auto wh = model.get_buffer(prefix + ".weight_hh_l0" + suffix);
+        auto bi = model.get_buffer(prefix + ".bias_ih_l0" + suffix);
+        auto bh = model.get_buffer(prefix + ".bias_hh_l0" + suffix);
+        if (!wi || !wh || !bi || !bh) return -1;
+        wx[d].mem = alloc(ctx, sizeof(nnopt_storage_t) * T * 4 * H);
+        if (!wx[d].mem || !pytorch_linear(q,T,4*H,input,x,wi,wx[d].mem)) return -1;
+        args[d] = wx[d].mem;
+        args[d+2] = wh;
+        args[d+4] = model.lstm_bias.get(ctx.context(),q,bi,bh,4*H,temp[d]);
+        if (!args[d+4]) return -1;
+    }
+    // Bind the optional kernel with explicit error checks. On failure the
+    // original path overwrites the entire output before anyone reads it.
+    for (cl_uint i = 0; i < 7; ++i)
+        if ((clSetKernelArg)(k, i, sizeof(cl_mem), &args[i]) != CL_SUCCESS) return -1;
+    if ((clSetKernelArg)(k, 7, sizeof(T), &T) != CL_SUCCESS ||
+        (clSetKernelArg)(k, 8, sizeof(H), &H) != CL_SUCCESS) return -1;
+    const size_t global = 512, local = 256;
+    // No output writes are queued on synchronous enqueue failure. The caller
+    // can rerun both directions on this same in-order queue.
+    return clEnqueueNDRangeKernel(q, k, 1, nullptr, &global, &local, 0, nullptr, nullptr);
+}
+#endif
+
 // Public: run a PyTorch nn.LSTM(in_size, hidden_size, bidirectional=True) on x [T, in_size].
 // out: caller-allocated [T, 2*H].
 extern "C" int prim_bilstm(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
                            const std::string& wprefix,   // e.g. "predictor.module.lstm"
                            cl_mem x_nlc, cl_mem out_nlc,
                            int T, int in_size, int H) {
+#ifdef NNOPT_USE_FP16
+    if (H == 256 && T > 0 && T <= 600 &&
+        (synthesis::plan.texture() || synthesis::plan.dot()) && !KernelProfiler::enabled()) {
+        if (auto k = pair_kernel(cl_ctx)) {
+            if (paired_lstm(cl_ctx, weights, queue, wprefix, x_nlc, out_nlc, T, in_size, H, k)
+                == CL_SUCCESS) return 0;
+        }
+    }
+#endif
     if (!ensure_built(cl_ctx)) return -1;
     const auto bytes = sizeof(nnopt_storage_t) * T * H;
     LstmBuffer fwd(alloc(cl_ctx, bytes)), bwd(alloc(cl_ctx, bytes));

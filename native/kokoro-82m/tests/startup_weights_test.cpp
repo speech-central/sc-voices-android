@@ -22,6 +22,14 @@ cl_mem CL_API_CALL clCreateBuffer(cl_context c, cl_mem_flags flags, size_t bytes
     assert(std::this_thread::get_id() == owner && c == ctx);
     assert(flags == (CL_MEM_READ_ONLY | CL_MEM_COPY_HOST_PTR) && bytes >= 2 && ptr);
     if (failSecond && live) { *rc = CL_MEM_OBJECT_ALLOCATION_FAILURE; return nullptr; }
+    if (bytes == 524288) {
+        for (int row = 0; row < 1024; ++row)
+            for (int k = 0; k < 64; ++k) {
+                uint64_t value;
+                std::memcpy(&value, static_cast<unsigned char*>(ptr) + 8*(1024*k+row), 8);
+                assert(value == uint64_t(row*64+k));
+            }
+    }
     uint16_t tag;
     std::memcpy(&tag, ptr, sizeof(tag));
     uploads.push_back(tag);
@@ -85,5 +93,24 @@ int main(int argc, char** argv) {
         std::ofstream(meta) << R"({"tensors":{"bad":{"offset":25165824,"size":4}}})";
         assert(w.load(data,meta,ctx,true) && !w.pre_allocate_all() && !live);
     }
+#ifdef NNOPT_USE_FP16
+    failSecond = false;
+    uploads.clear();
+    {
+        std::ofstream f(data, std::ios::binary);
+        for (uint64_t n = 0; n < 65536; ++n)
+            f.write(reinterpret_cast<const char*>(&n), sizeof(n));
+    }
+    std::ofstream(meta) << R"({"tensors":{
+        "test.weight_hh_l0":{"offset":0,"size_bytes":524288,"shape":[1024,256],"dtype":"float16"},
+        "test.weight_hh_l0_reverse":{"offset":0,"size_bytes":524288,"shape":[1024,256],"dtype":"float16"}}})";
+    {
+        Weights w;
+        assert(w.load(data,meta,ctx,true));
+        assert(w.get_buffer("test.weight_hh_l0") && w.pre_allocate_all());
+        assert(w.pre_allocate_all() && live == 2 && uploads.size() == 2);
+    }
+    assert(!live);
+#endif
     std::cout << "Weight ordering, reuse, failure cleanup and bounds passed\n";
 }

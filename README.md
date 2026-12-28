@@ -2,17 +2,16 @@
 
 **Now available on Google Play — [Download SC Kokoro](https://play.google.com/store/apps/details?id=com.labsii.voices).**
 
-SC Kokoro is an Android system text-to-speech engine. It runs the full Kokoro-82M
-model on your device’s GPU using the OpenCL runtime from
-[a8nova/adreno-llms](https://github.com/a8nova/adreno-llms).
+SC Kokoro is an Android system text-to-speech engine. It runs the full Kokoro-82M model on your device’s GPU using its own highly optimized OpenCL inference engine.
+Our implementation started as a fork of [a8nova/adreno-llms](https://github.com/a8nova/adreno-llms) and has since evolved independently, with substantial architectural changes and optimizations specifically for Android text-to-speech engine.
 
-> In [our benchmark](https://www.reddit.com/r/tts/comments/1yn6z00/sc_kokoro_up_to_15x_realtime_generation_of_kokoro/), SC Kokoro generated more than two minutes of speech at **over 15× real time on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
+> In our benchmark, SC Kokoro generates speech at **up to 17.8× real time across a mix of typical sentence lengths on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
 
 SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.6** uses Android version code **115** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.8** uses Android version code **117** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -120,7 +119,7 @@ and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
 Requirements:
 
 - Linux or macOS
-- JDK 17
+- JDK 25 for the Gradle daemon. The app targets Java 17.
 - Android SDK matching `compileSdk = 37`
 - Android NDK **30.0.16248370** (r30), installed side by side
 - CMake, Git, and curl (a connected device is not required to build)
@@ -154,7 +153,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.6**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.8**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -274,4 +273,15 @@ The optional Android Boolean parameter `<enginePackage>:standalone` defaults to 
 params.putBoolean("$enginePackage:standalone", false)
 ```
 
-Every text chunk can lose excess leading silence. Internal text chunks and final chunks marked false also shorten excess trailing silence according to punctuation. Sentence-ending punctuation retains the original tail. At 1×, leading silence is capped at approximately 50 ms and trailing allowances are 70 ms for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons. Allowances scale inversely with speed with a 20 ms floor per side. Quiet frames are measured in 5 ms steps. No silence or punctuation is added. Native audio blocks within one text chunk retain their internal joins.
+The engine chooses a pause policy when reading starts and keeps it across consecutive requests. Changing the voice, pitch, reading rate or power mode leaves the current decision in place. A service restart, a change of synthesis backend or two minutes of inactivity starts a new session.
+
+| Synthesis speed | Leading silence | Trailing silence at a continuation |
+| --- | --- | --- |
+| Below 1.25× real time | Preserved | Only shorten excess silence after a comma |
+| At least 1.25× real time | Keep up to 50 ms | Keep up to 70 ms for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons |
+
+These limits apply at 1× playback. They scale inversely with the requested reading rate, with a 20 ms minimum per side. A continuation is an internal text split or a final chunk marked `standalone=false`. Both policies preserve sentence endings, standalone tails and joins between native audio blocks. The engine detects quiet frames in 5 ms steps and never pads a short pause.
+
+Setup supplies the initial estimate. If no estimate is available, the engine uses full trimming until it learns from reading. Once at least three qualifying chunks are available, the median of the last five takes precedence in either direction at the next session. The engine remembers measurements across app updates for the same device, driver, backend and reading rate rounded to the nearest 0.1×. History expires after 30 days without a fresh measurement.
+
+Each measurement divides the untrimmed audio duration at the requested rate by generation time, excluding Android audio delivery. Only successful HIGH chunks with at least 1.2 seconds of audio qualify. Setup, retries, cancellations and failed requests do not train the policy. The app stores numeric speed samples locally without keeping text or audio.

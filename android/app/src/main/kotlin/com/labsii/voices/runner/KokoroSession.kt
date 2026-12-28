@@ -824,7 +824,7 @@ class KokoroSession internal constructor(
         private const val SYNTHESIS_TIMEOUT_MS = 120_000L
         private const val CANCEL_FALLBACK_MS = 2_500L
         private const val RETIREMENT_TIMEOUT_MS = 5_000L
-        private const val IDLE_TIMEOUT_MS = 120_000L
+        internal const val IDLE_TIMEOUT_MS = 120_000L
         private const val MAX_NATIVE_ERROR_LENGTH = 512
     }
 }

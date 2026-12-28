@@ -61,6 +61,9 @@ class AdrenoTtsService : TextToSpeechService() {
     private val warmup = BufferPolicy.Warmup()
     private val timedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
     private val untimedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
+    private val pausePolicy by lazy {
+        PausePolicy(TimingStore(applicationContext, "reading-pauses-v1"), KokoroSession.IDLE_TIMEOUT_MS)
+    }
     private val readingPower by lazy { ReadingPower(applicationContext) }
     private lateinit var powerManager: PowerManager
     private var powerReceiverRegistered = false
@@ -215,6 +218,8 @@ class AdrenoTtsService : TextToSpeechService() {
         val startedAt = if (BuildConfig.DEBUG) System.nanoTime() else 0L
         val startedRealMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
         var policy: BufferPolicy? = null
+        var pauseRequest: PausePolicy.Request? = null
+        var acceptedForTiming = false
         var state: KokoroSession.Request? = null
         var callbackStarted = false
         var callbackFinished = false
@@ -320,6 +325,8 @@ class AdrenoTtsService : TextToSpeechService() {
                 val device = session.deviceKey()
                 val scope = "${current.mode.id}:${current.profile.id}"
                 baselineKey = "$device:$scope:${voice.id}"
+                pauseRequest = pausePolicy.begin("${Build.FINGERPRINT}:$device:$scope", speechRate,
+                    saved.sample, enteredRealMs)
                 if (until > 0L) {
                     policy.selectDynamic(scope, voice.id, device?.let { "${Build.FINGERPRINT}:$it" }, speechRate, pitch)
                     warmup.transfer(baselineKey, policy)
@@ -327,6 +334,9 @@ class AdrenoTtsService : TextToSpeechService() {
                     policy.select("$scope:${voice.id}:$speechRate:$pitch")
                 }
             }
+            // Run the setup fixture through the same audio path as in 1.0.7.
+            val pauseMode = pauseRequest?.mode ?: PausePolicy.Mode.FULL
+            if (debug != null) Log.i(TAG, "KOKORO_PAUSE id=${current.id} mode=$pauseMode setup=${current.deviceTest}")
             for ((i, chunk) in chunks.withIndex()) {
                 chunkIndex++
                 if (current.cancelled.get()) return
@@ -347,7 +357,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 var measuredGenerationMs = 0L
                 var firstPcmMs = 0L
                 var generationStartedMs = SystemClock.elapsedRealtime()
-                val pause = PassagePause(chunk, speechRate, standalone && i == chunks.lastIndex)
+                val pause = PassagePause(chunk, speechRate, standalone && i == chunks.lastIndex, pauseMode)
                 val deliver: (KokoroSession.PcmAudio) -> Unit = { result ->
                     val audioArrivedMs = SystemClock.elapsedRealtime()
                     if (BuildConfig.BUILD_TYPE == "preview" && measuredAudioMs == 0.0) {
@@ -404,6 +414,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     // Normalize the shortened PCM back to model duration for future predictions.
                     val modelMs = measuredAudioMs * postTempo
                     val applied = current.appliedEnergy
+                    pauseRequest?.observe(applied, measuredAudioMs, measuredGenerationMs, timeoutMs)
                     val clean = applied != EnergyPreference.LOW || readingPower.snapshot(false).eligible
                     val missed = until > 0 && SystemClock.elapsedRealtime() >= until
                     if (clean) watchdogs.getValue(applied).record(measuredGenerationMs, modelMs, timeoutMs)
@@ -434,6 +445,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 val accepted = callback.done() == TextToSpeech.SUCCESS
                 callbackFinished = true
                 if (accepted && !current.retried && !current.cancelled.get()) {
+                    acceptedForTiming = true
                     pending?.forEach { warmup.remember(baselineKey, it) }
                 }
                 if (accepted && current.recovered && !current.cancelled.get()) {
@@ -484,6 +496,12 @@ class AdrenoTtsService : TextToSpeechService() {
                     "suspendGap=${totalElapsedMs - totalAwakeMs}ms engineWakeLock=disabled")
             }
             logPowerState("request_end", state?.id)
+            // A failed, retried or cancelled request discards all its staged samples.
+            // A storage failure after delivery must never interrupt worker cleanup.
+            pauseRequest?.let {
+                runCatching { it.finish(SystemClock.elapsedRealtime(), acceptedForTiming && state?.cancelled?.get() == false) }
+                    .onFailure { error -> Log.w(TAG, "Could not save pause timing", error) }
+            }
             state?.let { session.finishRequest(it) }
             KokoroTestCapture.find(request.params.getString(KokoroTestCapture.PARAM))?.let { capture ->
                 val retired = runBlocking { session.awaitTestRetirement() }
