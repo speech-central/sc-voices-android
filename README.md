@@ -2,17 +2,16 @@
 
 **Now available on Google Play — [Download SC Kokoro](https://play.google.com/store/apps/details?id=com.labsii.voices).**
 
-SC Kokoro is an Android system text-to-speech engine. It runs the full Kokoro-82M
-model on your device’s GPU using the OpenCL runtime from
-[a8nova/adreno-llms](https://github.com/a8nova/adreno-llms).
+SC Kokoro is an Android system text-to-speech engine. It runs the full Kokoro-82M model on your device’s GPU using its own highly optimized OpenCL inference engine.
+Our implementation started as a fork of [a8nova/adreno-llms](https://github.com/a8nova/adreno-llms) and has since evolved independently, with substantial architectural changes and optimizations specifically for Android text-to-speech engine.
 
-> In [our benchmark](https://www.reddit.com/r/tts/comments/1yn6z00/sc_kokoro_up_to_15x_realtime_generation_of_kokoro/), SC Kokoro generated more than two minutes of speech at **over 15× real time on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
+> In our benchmark, SC Kokoro generates speech at **up to 17.8× real time across a mix of typical sentence lengths on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
 
 SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.6** uses Android version code **115** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.7** uses Android version code **116** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -153,7 +152,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.6**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.7**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 

@@ -1,3 +1,9 @@
+# SC Kokoro 1.0.7 (116)
+
+- Reduce temporary GPU memory used during speech generation on supported Adreno devices.
+- Reorder FP16 recurrent weights during upload so adjacent GPU lanes read adjacent groups of weights. The model file and persistent weight buffer sizes stay unchanged.
+- Run both directions of eligible recurrent layers together. Retain the existing separate launches for unsupported cases and as a fallback.
+
 # SC Kokoro 1.0.6 (115)
 
 Added optional background reading guidance after setup. No new permissions.

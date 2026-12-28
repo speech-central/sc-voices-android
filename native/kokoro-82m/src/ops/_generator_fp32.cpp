@@ -10,6 +10,7 @@
 
 #include "runtime_plan.h"
 #include "opencl_context.h"
+#include "cl_owned.h"
 #include "device_quirks.h"
 #include "weights.h"
 #include "debug_utils.h"
@@ -1987,6 +1988,27 @@ static cl_mem alloc_persistent(OpenCLContext& ctx, size_t bytes) {
     return m;
 }
 
+// Only the standard cooperative Adreno graph has these tested lifetimes.
+static bool compact_generator() {
+#ifdef NNOPT_USE_FP16
+    return g_gen_arena_active && nnopt_tts_cooperative() && !precise_generator() &&
+           (synthesis::plan.texture() || synthesis::plan.dot());
+#else
+    return false;
+#endif
+}
+
+// Cold weight packing must not shift the positions of the warm graph's
+// activation buffers. Own these tiny scales and at most one 10 MiB transpose
+// weight separately. The queue holds submitted references until completion.
+static cl_mem packing_temp(OpenCLContext& ctx,size_t elements,ClOwnedBuffers& owner) {
+    if (!compact_generator()) return alloc_fp32(ctx,elements);
+    size_t bytes=sizeof(float)*elements;
+    if (bytes>g_gen_arena.budget || g_gen_arena.retained>g_gen_arena.budget-bytes)
+        throw std::runtime_error("Kokoro scratch-memory safety budget exceeded");
+    return owner.own(alloc_persistent(ctx,bytes));
+}
+
 // fp16 → fp32 conversion (public)
 extern "C" int gen_fp16_to_fp32(OpenCLContext& cl_ctx, cl_command_queue queue,
                                 cl_mem fp16_buf, cl_mem fp32_buf, int N) {
@@ -2330,10 +2352,25 @@ static bool ensure_built_i8(OpenCLContext& cl_ctx) {
 struct WCacheFP32 { cl_mem W = nullptr; cl_mem Wp = nullptr; cl_mem Wh = nullptr; cl_mem Wimg = nullptr; cl_mem bias_f32 = nullptr; int C_out = 0, C_in = 0, K = 0; int K_pad = 0; };
 static std::unordered_map<std::string, WCacheFP32> g_wn_cache_fp32;
 
+// Reading a shape must not force reconstruction of the FP32 weights.
+// All caches have one model and one context for the lifetime of the worker.
+static bool residual_dims(Weights& weights, const std::string& prefix, int& co,int& ci,int& k) {
+    auto it=g_wn_cache_fp32.find(prefix);
+    if (it==g_wn_cache_fp32.end()) {
+        const auto dims=weights.get_shape(prefix+".weight_v");
+        if (dims.size()!=3 || dims[0]<=0 || dims[1]<=0 || dims[2]<=0) return false;
+        WCacheFP32 shape{};
+        shape.C_out=dims[0]; shape.C_in=dims[1]; shape.K=dims[2];
+        it=g_wn_cache_fp32.emplace(prefix,shape).first;
+    }
+    co=it->second.C_out; ci=it->second.C_in; k=it->second.K;
+    return true;
+}
+
 static cl_mem get_wn_conv_weight_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
                                       const std::string& prefix, int* C_out_o, int* C_in_o, int* K_o) {
     auto it = g_wn_cache_fp32.find(prefix);
-    if (it != g_wn_cache_fp32.end()) {
+    if (it != g_wn_cache_fp32.end() && it->second.W) {
         if (C_out_o) *C_out_o = it->second.C_out;
         if (C_in_o)  *C_in_o  = it->second.C_in;
         if (K_o)     *K_o     = it->second.K;
@@ -2356,7 +2393,9 @@ static cl_mem get_wn_conv_weight_fp32(OpenCLContext& cl_ctx, Weights& weights, c
     size_t gws = (size_t)C_out * 64;  // workgroup-per-row reduction
     size_t lws_wn = 64;
     nnopt_enqueue_profiled(queue, g_kf_weightnorm, 1, nullptr, &gws, &lws_wn, 0, nullptr, nullptr);
-    g_wn_cache_fp32[prefix] = {W, nullptr, nullptr, nullptr, nullptr, C_out, C_in, K, 0};
+    // A later fallback must leave previously materialized views alive.
+    auto& info=g_wn_cache_fp32[prefix];
+    info.W=W; info.C_out=C_out; info.C_in=C_in; info.K=K;
     if (C_out_o) *C_out_o = C_out;
     if (C_in_o) *C_in_o = C_in;
     if (K_o) *K_o = K;
@@ -2762,7 +2801,9 @@ static int apply_adain_snake_f16out(OpenCLContext& cl_ctx, Weights& weights, cl_
 static cl_mem get_wn_conv_weight_f16(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
                                      const std::string& prefix, int* C_out_o, int* C_in_o, int* K_o) {
     int C_out, C_in, K;
-    if (!get_wn_conv_weight_fp32(cl_ctx, weights, queue, prefix, &C_out, &C_in, &K)) return nullptr;
+    if (compact_generator()) {
+        if (!residual_dims(weights,prefix,C_out,C_in,K)) return nullptr;
+    } else if (!get_wn_conv_weight_fp32(cl_ctx, weights, queue, prefix, &C_out, &C_in, &K)) return nullptr;
     auto it = g_wn_cache_fp32.find(prefix);
     if (it == g_wn_cache_fp32.end()) return nullptr;
     if (!it->second.Wh) {
@@ -2793,7 +2834,9 @@ static cl_mem get_wn_conv_weight_image(OpenCLContext& cl_ctx, Weights& weights, 
                                        const std::string& prefix, int* C_out_o, int* C_in_o,
                                        int* K_o, int* K_pad_o) {
     int C_out, C_in, K;
-    if (!get_wn_conv_weight_fp32(cl_ctx, weights, queue, prefix, &C_out, &C_in, &K)) return nullptr;
+    if (compact_generator()) {
+        if (!residual_dims(weights,prefix,C_out,C_in,K)) return nullptr;
+    } else if (!get_wn_conv_weight_fp32(cl_ctx, weights, queue, prefix, &C_out, &C_in, &K)) return nullptr;
     auto it = g_wn_cache_fp32.find(prefix);
     if (it == g_wn_cache_fp32.end()) return nullptr;
     if (!it->second.Wimg) {
@@ -2802,7 +2845,8 @@ static cl_mem get_wn_conv_weight_image(OpenCLContext& cl_ctx, Weights& weights, 
         cl_mem g = weights.get_buffer(prefix + ".weight_g");
         if (!v || !g) return nullptr;
         // 1. per-row scales (tiny)
-        cl_mem scl = alloc_fp32(cl_ctx, (size_t)C_out);
+        ClOwnedBuffers temps;
+        cl_mem scl = packing_temp(cl_ctx, (size_t)C_out,temps);
         int per_oc = C_in * K;
         clSetKernelArg(g_kf_wn_row_scale, 0, sizeof(cl_mem), &v);
         clSetKernelArg(g_kf_wn_row_scale, 1, sizeof(cl_mem), &g);
@@ -2894,8 +2938,13 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
                         int L_in, int stride, int padding, int dilation, int groups,
                         int* L_out_o, int* C_out_o) {
     int C_out, C_in, K;
-    cl_mem Wh = get_wn_conv_weight_f16(cl_ctx, weights, queue, prefix, &C_out, &C_in, &K);
-    if (!Wh) return -1;
+    cl_mem Wh=nullptr;
+    if (compact_generator()) {
+        if (!residual_dims(weights,prefix,C_out,C_in,K)) return -1;
+    } else {
+        Wh=get_wn_conv_weight_f16(cl_ctx,weights,queue,prefix,&C_out,&C_in,&K);
+        if (!Wh) return -1;
+    }
     cl_mem bias_fp16 = weights.get_buffer(prefix + ".bias", /*optional=*/true);
     int L_out = (L_in + 2*padding - dilation*(K-1) - 1) / stride + 1;
     if (L_out_o) *L_out_o = L_out;
@@ -2905,7 +2954,8 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         return -1;
     }
     int has_bias = bias_fp16 ? 1 : 0;
-    cl_mem bias_arg = bias_fp16 ? bias_fp16 : Wh;
+    // The dummy is never read by the no-bias variant.
+    cl_mem bias_arg = bias_fp16 ? bias_fp16 : (Wh ? Wh : in_f16);
     // int8 dot8 path (see k_i8_src). Default ON since 2026-06-06 (conv 1.61×,
     // cos 0.9940, A/B ×2 + ear check passed); NNOPT_DOT8=0 reverts to the
     // fp16 texture path. Falls through on any setup failure (or no extension).
@@ -3141,6 +3191,10 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         const char* e = std::getenv("NNOPT_CONV_LDS");
         use_lds = (e && e[0] == '1') ? 1 : 0;  // default OFF: 9.6s vs 6.27s — Adreno 620 LDS path loses again
     }
+    if (!Wh) {
+        Wh=get_wn_conv_weight_f16(cl_ctx,weights,queue,prefix,&C_out,&C_in,&K);
+        if (!Wh) return -1;
+    }
     if (!precise_generator() && use_lds && (C_out % 4) == 0 && 4 * C_in * K <= 8192) {
         clSetKernelArg(g_kf_conv1d_hh_lds, 0, sizeof(cl_mem), &in_f16);
         clSetKernelArg(g_kf_conv1d_hh_lds, 1, sizeof(cl_mem), &Wh);
@@ -3317,7 +3371,7 @@ struct ResidualScratch {
     int channels = 0, length = 0;
     bool half_input = false, half_output = false;
 
-    bool prepare(OpenCLContext& ctx, int C, int T, bool half_in, bool half_out) {
+    bool prepare(OpenCLContext& ctx, int C, int T, bool half_in, bool half_out, bool reuseHalf) {
         if (tmp1) {
             if (C != channels || T != length || half_in != half_input || half_out != half_output)
                 return false;
@@ -3330,9 +3384,11 @@ struct ResidualScratch {
             const auto input = half_in ? alloc_f16 : alloc_fp32;
             const auto output = half_out ? alloc_f16 : alloc_fp32;
             tmp1 = input(ctx, n);
-            tmp2 = input(ctx, n);
+            // Only shared, arena-owned half tensors on the in-order live queue.
+            // tmp1 -> c1 -> tmp1 -> c1 -> add. No kernel aliases its inputs.
+            tmp2 = reuseHalf ? tmp1 : input(ctx, n);
             c1 = output(ctx, n);
-            c2 = output(ctx, n);
+            c2 = reuseHalf ? c1 : output(ctx, n);
             if (!tmp1 || !tmp2 || !c1 || !c2) return false;
         }
         return true;
@@ -3371,7 +3427,7 @@ static int apply_residual_block(OpenCLContext& cl_ctx, Weights& weights, cl_comm
     } release{local};
     auto& scratch = shared ? *shared : local;
     const bool half_out = use_h16 && use_hmath;
-    if (!scratch.prepare(cl_ctx, C, T, use_h16, half_out)) return -1;
+    if (!scratch.prepare(cl_ctx, C, T, use_h16, half_out, shared && half_out && compact_generator())) return -1;
     cl_mem tmp1_h = use_h16 ? scratch.tmp1 : nullptr;
     cl_mem tmp2_h = use_h16 ? scratch.tmp2 : nullptr;
     cl_mem c1_h = half_out ? scratch.c1 : nullptr;
@@ -3478,14 +3534,16 @@ static int run1d_gws(cl_command_queue q, cl_kernel k, size_t n) {
 // Reconstruct ConvTranspose1d weight_norm into fp32 buffer.
 // PyTorch ConvTranspose1d weight shape: [C_in, C_out/groups, K]
 static cl_mem wn_recon_convtr_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
-                                    const std::string& prefix, int* C_in_o, int* C_out_o, int* K_o) {
+                                    const std::string& prefix, int* C_in_o, int* C_out_o, int* K_o,
+                                    ClOwnedBuffers* packing=nullptr) {
     cl_mem v = weights.get_buffer(prefix + ".weight_v");
     cl_mem g = weights.get_buffer(prefix + ".weight_g");
     if (!v || !g) return nullptr;
     auto shape = weights.get_shape(prefix + ".weight_v");
     int C_in = shape[0], C_out = shape[1], K = shape[2];
     int per_oc = C_out * K;  // For ConvTranspose, norm is per C_in row (over C_out * K)
-    cl_mem W = alloc_fp32(cl_ctx, (size_t)C_in * per_oc);
+    const size_t n=(size_t)C_in*per_oc;
+    cl_mem W = packing ? packing_temp(cl_ctx,n,*packing) : alloc_fp32(cl_ctx,n);
     clSetKernelArg(g_kf_weightnorm, 0, sizeof(cl_mem), &v);
     clSetKernelArg(g_kf_weightnorm, 1, sizeof(cl_mem), &g);
     clSetKernelArg(g_kf_weightnorm, 2, sizeof(cl_mem), &W);
@@ -3544,8 +3602,15 @@ static int convtr1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_
                 cl_int ierr = CL_SUCCESS;
                 cl_mem img = clCreateImage(cl_ctx.context(), CL_MEM_READ_WRITE, &fmt, &desc, nullptr, &ierr);
                 if (ierr == CL_SUCCESS && img) {
+                    // Images are not arena slots. Release the new image even if the
+                    // scratch budget or the pack drain fails before publication.
+                    struct PendingImage {
+                        cl_mem image;
+                        ~PendingImage() { if (image) clReleaseMemObject(image); }
+                    } pending{img};
                     int rc_in, rc_out, rk;
-                    cl_mem Wtmp = wn_recon_convtr_fp32(cl_ctx, weights, queue, prefix, &rc_in, &rc_out, &rk);
+                    ClOwnedBuffers temps;
+                    cl_mem Wtmp = wn_recon_convtr_fp32(cl_ctx, weights, queue, prefix, &rc_in, &rc_out, &rk, &temps);
                     if (Wtmp) {
                         clSetKernelArg(g_kf_gf_convtr_pack, 0, sizeof(cl_mem), &Wtmp);
                         clSetKernelArg(g_kf_gf_convtr_pack, 1, sizeof(cl_mem), &img);
@@ -3562,8 +3627,7 @@ static int convtr1d_wn_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_command_
                         if (pack_done != CL_SUCCESS) throw std::runtime_error("Generator weight pack GPU drain failed");
                         gen_release(Wtmp);
                         trimg = img;
-                    } else {
-                        gen_release(img);
+                        pending.image = nullptr;
                     }
                 }
             }
@@ -3939,6 +4003,10 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         // The app uses the in-order live queue, with clFinish at each block.
         // Do not change the slot sequence for recording or standalone callers.
         const bool reuse = !s_rec_enabled && q == queue && nnopt_tts_cooperative();
+        // The model is single-queue. In lean mode each noise tensor is dead
+        // after its add. The third branch is the last reader of the seed.
+        // avg3 reads and writes the same element, with no cross-lane access.
+        const bool lean = reuse && compact_generator();
         ResidualScratch stage0, stage1;
         int gC = 512, gT = T_dec_final;
         cl_mem x_fp32 = s_gr.x;
@@ -3971,22 +4039,25 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
                 run1d_gws(q, g_kf_add, (size_t)N);
             }
         }
-        gen_release(nc0);
+        if (!lean) gen_release(nc0);
 
         // resblocks 0..2 in fp32
         cl_mem r0[3];
         for (int j = 0; j < 3; ++j) {
-            r0[j] = alloc_fp32(cl_ctx, (size_t)gC * gT);
-            copy_f32_k(q, u0_out, r0[j], gC * gT);
+            r0[j] = lean && j==0 ? nc0 : lean && j==2 ? u0_out :
+                      alloc_fp32(cl_ctx, (size_t)gC * gT);
+            if (!lean || j!=2) copy_f32_k(q, u0_out, r0[j], gC * gT);
             if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.resblocks." + std::to_string(j),
                                                r0[j], refs, gC, gT,
                                                resblock_kernels[j], resblock_dils, reuse ? &stage0 : nullptr) != 0) return -1;
         }
-        cl_mem xs0 = alloc_fp32(cl_ctx, (size_t)gC * gT);
+        cl_mem xs0 = lean ? u0_out : alloc_fp32(cl_ctx, (size_t)gC * gT);
         gen_avg_three_fp32(cl_ctx, q, r0[0], r0[1], r0[2], xs0, gC * gT);
-        for (int j = 0; j < 3; ++j) gen_release(r0[j]);
-        gen_release(u0_out);
+        if (!lean) {
+            for (int j = 0; j < 3; ++j) gen_release(r0[j]);
+            gen_release(u0_out);
+        }
         sample_heart_probe(q, "blocks012", xs0, (size_t)gC * gT);
         TICK("resblocks_012 done");
 
@@ -4030,22 +4101,25 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
                 run1d_gws(q, g_kf_add, (size_t)N);
             }
         }
-        gen_release(nc1);
+        if (!lean) gen_release(nc1);
         gen_release(har_fp32);
         // resblocks 3..5
         cl_mem r1[3];
         for (int j = 0; j < 3; ++j) {
-            r1[j] = alloc_fp32(cl_ctx, (size_t)gC * gT);
-            copy_f32_k(q, padded, r1[j], gC * gT);
+            r1[j] = lean && j==0 ? nc1 : lean && j==2 ? padded :
+                      alloc_fp32(cl_ctx, (size_t)gC * gT);
+            if (!lean || j!=2) copy_f32_k(q, padded, r1[j], gC * gT);
             if (apply_residual_block(cl_ctx, weights, q,
                                                "decoder.module.generator.resblocks." + std::to_string(3+j),
                                                r1[j], refs, gC, gT,
                                                resblock_kernels[j], resblock_dils, reuse ? &stage1 : nullptr) != 0) return -1;
         }
-        cl_mem xs1 = alloc_fp32(cl_ctx, (size_t)gC * gT);
+        cl_mem xs1 = lean ? padded : alloc_fp32(cl_ctx, (size_t)gC * gT);
         gen_avg_three_fp32(cl_ctx, q, r1[0], r1[1], r1[2], xs1, gC * gT);
-        for (int j = 0; j < 3; ++j) gen_release(r1[j]);
-        gen_release(padded);
+        if (!lean) {
+            for (int j = 0; j < 3; ++j) gen_release(r1[j]);
+            gen_release(padded);
+        }
         TICK("resblocks_345 done");
 
         // Final leaky + conv_post
