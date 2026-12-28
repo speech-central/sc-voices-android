@@ -16,7 +16,7 @@
 #include <thread>
 #include <unistd.h>
 
-struct TtsCommand { uint64_t id = 0; unsigned energy = 0; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text, voice_id, language; };
+struct TtsCommand { uint64_t id = 0; unsigned energy = 0; bool phoneme_marks = false; float model_rate = 1; double time_ratio = 1; float pitch = 1; std::string text, voice_id, language; };
 
 inline bool tts_parse_id(const std::string& text, uint64_t& id) {
     const auto r = std::from_chars(text.data(), text.data() + text.size(), id);
@@ -28,6 +28,10 @@ inline bool tts_parse_say(const std::string& line, TtsCommand& out) {
     std::istringstream input(line);
     std::string verb, id, rate, pitch;
     if (!(input >> verb >> id >> rate >> pitch) || !tts_parse_id(id, out.id)) return false;
+    if (verb == "SAYM" || verb == "SAYVM" || verb == "SAYEM" || verb == "SAYVEM") {
+        out.phoneme_marks = true;
+        verb.pop_back();
+    }
     // The optional field belongs to the frame, never to the spoken text.
     if (verb == "SAYE" || verb == "SAYVE") {
         std::string energy;

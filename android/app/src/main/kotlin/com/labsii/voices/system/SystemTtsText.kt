@@ -13,18 +13,34 @@ internal object SystemTtsText {
     private const val MAX_CHARS_PER_REQUEST = 320
     private const val MIN_PREFERRED_SPLIT = MAX_CHARS_PER_REQUEST / 2
 
-    fun chunks(text: CharSequence, locale: Locale): List<String> {
-        val normalized = text.toString().replace(Regex("\\s+"), " ").trim()
+    // [word](/phonemes/), spoken from its phonemes by the native phonemizer.
+    private val PHONEME_MARK = Regex("\\[[^\\[\\]]+]\\(/[^/]+/\\)")
+
+    private const val MAX_MARK = MIN_PREFERRED_SPLIT
+
+    /** [phonemeMarks]: the client asked for [word](/phonemes/) to be spoken from its phonemes. */
+    @JvmOverloads
+    fun chunks(text: CharSequence, locale: Locale, phonemeMarks: Boolean = false): List<String> {
+        val plain = text.toString().replace(Regex("\\s+"), " ").trim()
+        // Spaces inside a mark travel as '_', so that no split can fall within it.
+        // A longer match is not a word: it keeps the spaces that long text is cut at.
+        val normalized = if (!phonemeMarks) plain else
+            plain.replace(PHONEME_MARK) { if (it.value.length > MAX_MARK) it.value else it.value.replace(' ', '_') }
         if (normalized.isEmpty()) return emptyList()
 
+        val marks = if (!phonemeMarks) emptyList() else
+            PHONEME_MARK.findAll(normalized).map { it.range }.filter { it.count() <= MAX_MARK }.toList()
         val sentences = mutableListOf<String>()
         val iterator = BreakIterator.getSentenceInstance(locale.takeUnless { it == Locale.ROOT } ?: Locale.getDefault())
         iterator.setText(normalized)
         var start = iterator.first()
         var end = iterator.next()
         while (end != BreakIterator.DONE) {
-            appendBounded(normalized.substring(start, end).trim(), sentences)
-            start = end
+            // "St." in a marked name does not end a sentence.
+            if (marks.none { end > it.first && end <= it.last }) {
+                appendBounded(normalized.substring(start, end).trim(), sentences)
+                start = end
+            }
             end = iterator.next()
         }
         if (sentences.isEmpty()) appendBounded(normalized, sentences)

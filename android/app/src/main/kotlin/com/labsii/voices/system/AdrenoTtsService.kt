@@ -272,7 +272,8 @@ class AdrenoTtsService : TextToSpeechService() {
             }
             if (BuildConfig.DEBUG) Log.i(TAG, "Synthesis begin id=${current.id}, voice=${voice.voiceName}")
             logPowerState("request_begin", current.id)
-            val prepared = SystemTtsText.chunks(request.charSequenceText ?: "", voice.locale)
+            current.phonemeMarks = request.params.getBoolean("$packageName:phoneme-marks", false)
+            val prepared = SystemTtsText.chunks(request.charSequenceText ?: "", voice.locale, current.phonemeMarks)
             val fixture = capture != null && prepared.size == 1 &&
                 HeartFixture.matches(voice.id, prepared.single(), request.speechRate, request.pitch)
             current.measureFixture = fixture

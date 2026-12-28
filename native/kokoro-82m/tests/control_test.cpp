@@ -49,6 +49,11 @@ int main() {
     assert(command.energy == 1 && command.voice_id.empty() && command.text == "Fixed.");
     assert(tts_parse_say("SAY 3 1 1 @lab4:LOW literal text", command));
     assert(command.energy == 0 && command.text == "@lab4:LOW literal text");
+    assert(!command.phoneme_marks);
+    assert(tts_parse_say("SAYM 3 1 1 Marked.", command));
+    assert(command.phoneme_marks && command.energy == 0 && command.text == "Marked.");
+    assert(tts_parse_say("SAYVEM 3 1 1 2 af_heart en-us Marked.", command));
+    assert(command.phoneme_marks && command.energy == 2 && command.voice_id == "af_heart" && command.text == "Marked.");
     assert(!tts_parse_say("SAYVE 4 1 1 2 af_heart fr Wrong language.", command));
     for (const char* invalid : {"0", "3", "-1", "LOW", "2.0"})
         assert(!tts_parse_say(std::string("SAYE 5 1 1 ") + invalid + " Hello", command));

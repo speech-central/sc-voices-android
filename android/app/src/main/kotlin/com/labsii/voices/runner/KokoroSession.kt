@@ -87,6 +87,7 @@ class KokoroSession internal constructor(
         internal var energy = EnergyPreference.HIGH
         internal var appliedEnergy = EnergyPreference.HIGH
         internal var voice: KokoroVoiceSpec? = null
+        internal var phonemeMarks = false
         internal var optimizedReading = !deviceTest
         internal var measureFixture = false
         internal var emittedPcm = false
@@ -143,6 +144,7 @@ class KokoroSession internal constructor(
         val renderer = AtomicReference<String?>(null)
         @Volatile var openClLoadFailed = false
         @Volatile var acceptsEnergy = false
+        @Volatile var acceptsMarks = false
         val ready = CompletableDeferred<Unit>()
         // Only protocol events enter here. Bounded trySend lost terminal markers.
         val events = Channel<KokoroProtocol.Event>(Channel.UNLIMITED)
@@ -556,7 +558,8 @@ class KokoroSession internal constructor(
             val energy = if (current.acceptsEnergy && !request.deviceTest && !request.retried)
                 request.energy else EnergyPreference.HIGH
             request.appliedEnergy = EnergyPreference.HIGH
-            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch, request.voice, energy))
+            send(current, KokoroProtocol.say(commandId, speechRate, text, pitch, request.voice, energy,
+                request.phonemeMarks && current.acceptsMarks))
             current
         }
         var totalSamples = 0
@@ -711,6 +714,7 @@ class KokoroSession internal constructor(
                             target.tid = line.substringAfter(" tid=", "").substringBefore(' ').toIntOrNull() ?: 0
                             target.driver = line.substringAfter(" driver=", "").substringBefore(' ')
                             target.acceptsEnergy = "energy=2" in line.split(' ')
+                            target.acceptsMarks = "marks=1" in line.split(' ')
                             if (target.switchable && "sayv=1" !in line.split(' '))
                                 throw IOException("Stale native runtime: voice switching unavailable")
                             if (diagnosticsEnabled) {

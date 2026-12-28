@@ -994,6 +994,25 @@ class KokoroSessionTest {
         }
     }
 
+    @Test fun phonemeMarksAreScopedToOneRequestAndASupportingWorker() = runBlocking {
+        for ((ready, marked) in listOf("ready. protocol=3 sayv=1 marks=1" to "SAYM", "ready. protocol=3 sayv=1" to "SAY")) {
+            val frames = LinkedBlockingQueue<String>()
+            fixture({
+                FakeProcess(announceReady = false) { p, line -> frames.add(line); p.success(line.split(' ')[1]) }
+                    .also { it.event(ready) }
+            }) { session ->
+                for (marks in listOf(false, true, false)) {
+                    val req = session.beginRequest()
+                    req.phonemeMarks = marks
+                    session.start(req, "heart", "en-us")
+                    session.speak(req, "Hello", 1f) {}
+                    assertEquals(if (marks) marked else "SAY", frames.remove().substringBefore(' '))
+                    session.finishRequest(req)
+                }
+            }
+        }
+    }
+
     @Test fun energyCommandsValidateAndPreserveSpokenText() {
         assertEquals(EnergyPreference.HIGH, KokoroProtocol.end("KOKORO_UTT_END 1 OK 0").applied)
         assertEquals(EnergyPreference.LOW, KokoroProtocol.end("KOKORO_UTT_END 1 OK 2").applied)
@@ -1001,5 +1020,8 @@ class KokoroSessionTest {
         assertEquals("SAYE 5 1.000 1.0 2 turn left",
             KokoroProtocol.say(5, 1f, "turn left", energy = EnergyPreference.LOW))
         assertEquals("SAY 6 1.000 1.0 SAYE 2", KokoroProtocol.say(6, 1f, "SAYE 2"))
+        assertEquals("SAYM 7 1.000 1.0 turn left", KokoroProtocol.say(7, 1f, "turn left", phonemeMarks = true))
+        assertEquals("SAYEM 8 1.000 1.0 2 turn left",
+            KokoroProtocol.say(8, 1f, "turn left", energy = EnergyPreference.LOW, phonemeMarks = true))
     }
 }
