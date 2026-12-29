@@ -7,11 +7,16 @@
 namespace synthesis {
 // Select within the existing setup profile. Never change the requested host,
 // generator precision or CPU priority based on the phone's marketing name.
-enum class Route { Reference, Texture, Dot8, Precise };
+enum class Route { Reference, Texture, Dot8, Precise, Xclipse550, Xclipse960 };
 struct Plan {
     Route route = Route::Reference;
     bool khr = false;
     bool optimized() const { return route != Route::Reference; }
+    bool standardXclipse() const { return route == Route::Xclipse550 || route == Route::Xclipse960; }
+    bool overlapHarmonics() const {
+        // The 960 was validated with serial harmonics and optimized matrices.
+        return optimized() && route != Route::Xclipse960;
+    }
     bool dot() const { return route == Route::Dot8; }
     bool precise() const { return route == Route::Precise; }
     bool texture() const { return route == Route::Texture; }
@@ -23,6 +28,10 @@ inline Plan select(const std::string& gpu, const std::string& extensions,
         if (gpu.find("Xclipse") != std::string::npos) return {Route::Precise};
         return {};
     }
+    // Only enable the two measured standard profiles. Setup and worker
+    // retries return above, and compatibility keeps its precise generator.
+    if (gpu == "Samsung Xclipse 550") return {Route::Xclipse550};
+    if (gpu == "Samsung Xclipse 960") return {Route::Xclipse960};
     if (gpu.find("Adreno") == std::string::npos) return {};
     const auto tokens = std::string(" ") + extensions.c_str() + " ";
     const bool khr = tokens.find(" cl_khr_integer_dot_product ") != std::string::npos;
@@ -67,7 +76,7 @@ inline int matrixId(Plan p, int layer, bool integer) {
     if (!p.optimized() || layer<0 || layer>=15) return 0;
     constexpr int dot[] = {4,8,3, 8,8,9, 8,8,8, 8,8,8, 10,8,8};
     if (integer) return p.dot() && p.khr ? dot[layer] : 0;
-    if (p.precise()) return layer==9 ? 15 : 14;
+    if (p.precise() || p.standardXclipse()) return layer==9 ? 15 : 14;
     return 10;
 }
 // In each channel group the order is K3/7/11, then D1/3/5.

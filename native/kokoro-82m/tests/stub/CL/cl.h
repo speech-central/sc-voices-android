@@ -18,13 +18,15 @@ using cl_command_queue=struct _cl_command_queue*;
 using cl_device_id=struct _cl_device_id*;
 using cl_platform_id=struct _cl_platform_id*;
 using cl_context=struct _cl_context*;
-constexpr int CL_SUCCESS=0, CL_TRUE=1, CL_INVALID_KERNEL=-48, CL_MEM_OBJECT_ALLOCATION_FAILURE=-4;
+constexpr int CL_SUCCESS=0, CL_FALSE=0, CL_TRUE=1, CL_INVALID_KERNEL=-48, CL_MEM_OBJECT_ALLOCATION_FAILURE=-4;
 constexpr int CL_MEM_READ_WRITE=1, CL_QUEUE_CONTEXT=2;
 constexpr cl_profiling_info CL_PROFILING_COMMAND_START=1, CL_PROFILING_COMMAND_END=2;
 extern "C" {
 cl_int clReleaseEvent(cl_event);
 cl_int clGetEventProfilingInfo(cl_event,cl_profiling_info,size_t,void*,size_t*);
 cl_int clFinish(cl_command_queue);
+cl_int clFlush(cl_command_queue);
+cl_int clWaitForEvents(cl_uint,const cl_event*);
 cl_int clEnqueueFillBuffer(cl_command_queue,cl_mem,const void*,size_t,size_t,size_t,cl_uint,const cl_event*,cl_event*);
 cl_int clEnqueueReadBuffer(cl_command_queue,cl_mem,cl_bool,size_t,size_t,void*,cl_uint,const cl_event*,cl_event*);
 cl_int clEnqueueWriteBuffer(cl_command_queue,cl_mem,cl_bool,size_t,size_t,const void*,cl_uint,const cl_event*,cl_event*);

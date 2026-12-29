@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.8** uses Android version code **117** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.9** uses Android version code **118** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -87,9 +87,11 @@ Setup uses the original reference sample to choose the standard or compatibility
 | --- | --- |
 | Adreno in standard mode, including the 619 | FP16 texture tiles for plBERT and the decoder, sliding windows and packed dilated convolution |
 | DOT8-capable Adreno in standard mode, including the 840 | Integer dot products, reusable activation buffers and rolling convolution. KHR packed matrix tiles on supported drivers, with FP16 fallback |
+| Samsung Xclipse 550 in standard mode | FP16 matrix tiles for plBERT and the decoder, with parallel CPU harmonic preparation |
+| Samsung Xclipse 960 in standard mode | The same FP16 matrix tiles with serial harmonic preparation |
 | Xclipse in compatibility mode, including the 540 | Strict FP32 generator, FP16 matrix tiles, selected FP32 convolutions and a double-precision inverse transform table |
 
-The three paths overlap harmonic preparation on the CPU with independent inference work. The existing generator and matrix implementations remain available on other devices and as fallbacks. Results depend on the driver, voice, speech rate and input. The optimizations can change samples and token timing.
+Adreno and Xclipse compatibility paths also overlap harmonic preparation on the CPU with independent inference work. The existing generator and matrix implementations remain available on other devices and as fallbacks. Results depend on the driver, voice, speech rate and input. The optimizations can change samples and token timing.
 
 ## Background reading
 
@@ -153,7 +155,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.8**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.9**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 

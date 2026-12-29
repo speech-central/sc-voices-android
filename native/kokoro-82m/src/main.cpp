@@ -533,14 +533,15 @@ int main(int argc, char** argv) {
         if (diagnostics) {
             const auto p=synthesis::plan;
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
+                p.standardXclipse() ? (p.overlapHarmonics() ? "xclipse-matrix-overlap" : "xclipse-matrix") :
                 p.precise() ? "precise" : p.texture() ? "texture" : "reference");
         }
 #ifdef __ANDROID__
         char driver[512] = {};
         clGetDeviceInfo(device, CL_DRIVER_VERSION, sizeof(driver)-1, driver, nullptr);
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.8 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.9 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
 #else
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.8 sayv=1 energy=2 marks=1\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.9 sayv=1 energy=2 marks=1\n");
 #endif
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);

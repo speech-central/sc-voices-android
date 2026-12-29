@@ -1065,7 +1065,7 @@ bool pytorch_linear(cl_command_queue queue,
             const char* e = std::getenv("NNOPT_DOT8_GEMM");
             dot8_gemm = (e && e[0] == '0') ? 0 : 1;
         }
-        if (dot8_gemm && (!synthesis::plan.optimized() || synthesis::plan.khr) &&
+        if (dot8_gemm && (!synthesis::plan.optimized() || synthesis::plan.standardXclipse() || synthesis::plan.khr) &&
             M <= max_m && M >= 8 && N >= 8 && K >= 64 && (K % 4) == 0 &&
             nnopt_skinny_linear_i8(queue, M, N, K, x, W, out)) {
             // NNOPT_DOT8_GEMM_VERIFY=1: recompute fp16 + print per-shape cos.

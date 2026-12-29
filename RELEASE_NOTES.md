@@ -1,3 +1,9 @@
+# SC Kokoro 1.0.9 (118)
+
+- Speed up standard-mode speech synthesis on Samsung Xclipse 550 and 960 GPUs using optimized FP16 matrix operations.
+- On Xclipse 550, prepare harmonics on the CPU while the GPU processes the text and decoder.
+- Keep automatic compatibility selection, the standard waveform generator and existing fallbacks unchanged.
+
 # SC Kokoro 1.0.8 (117)
 
 - Preserve natural pauses when synthesis runs below 1.25× real time. At a continuation ending in a comma, the engine still shortens excess trailing silence.

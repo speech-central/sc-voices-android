@@ -1,10 +1,10 @@
-SC Kokoro 1.0.8
-versionCode=117
+SC Kokoro 1.0.9
+versionCode=118
 applicationId=com.labsii.voices
 ndk=30.0.16248370
 protocol=3
 upstream=https://github.com/speech-central/sc-voices-android
-base=2074af2774fd99fd1c5530d38a2903cddfbc749b
+base=e08d114a4840c9bafc871d17baab61280b56047c
 previewApplicationId=com.labsii.voices.preview
 startup=B
 voiceCommand=SAYV

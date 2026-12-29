@@ -137,6 +137,31 @@ int main() {
     rejectLaunch=true;
     assert(!texture_conv::residual(nullptr,&x,&w,&y,&bias,1,256,1025,7,3));
     rejectLaunch=false;
+    assert(standard.overlapHarmonics() && precise.overlapHarmonics() && advanced.overlapHarmonics());
+    for (const std::string gpu : {"Samsung Xclipse 550", "Samsung Xclipse 960"}) {
+        assert(!select(gpu,extensions,false,false).optimized());
+        assert(select(gpu,extensions,true,true).precise());
+        plan=select(gpu,extensions,false,true);
+        assert(plan.standardXclipse() && !plan.precise() && !plan.texture() && !plan.dot());
+        assert(plan.overlapHarmonics()==(gpu=="Samsung Xclipse 550"));
+        for(int i=0;i<15;++i) {
+            assert(matrixId(plan,i,false)==matrixId(precise,i,false));
+            assert(matrixId(plan,i,true)==0);
+        }
+        graph={};
+        graph.trace=true;
+        graph.bert=true;
+        assert(gemm() && graph.bertTiles==1);
+        graph.bert=false;
+        graph.decoder=true;
+        graph.layer=9;
+        assert(gemm(169,1024,3272) && graph.decoderTiles==1);
+        rejectLaunch=true;
+        assert(!gemm(169,1024,3272) && graph.decoderTiles==1);
+        rejectLaunch=false;
+    }
+    for (const char* gpu : {"Samsung Xclipse 540","Samsung Xclipse 5500","Mali-G78"})
+        assert(!select(gpu,extensions,false,true).optimized());
     std::mt19937 gen(50);
     for(int frames:{1,19,455,1201}) {
         std::vector<float> spectrum(22*frames);
@@ -146,5 +171,5 @@ int main() {
         precise_conv::inverse(spectrum,result);
         for (size_t i=0;i<result.size();i++) assert(std::abs(reference[i]-result[i])<1e-10);
     }
-    std::cout<<"Three plans, matrix and convolution dispatch, cache, rejection and inverse passed\n";
+    std::cout<<"Reading plans, matrix and convolution dispatch, cache, rejection and inverse passed\n";
 }

@@ -238,7 +238,7 @@ int model_forward_graph_tts(OpenCLContext& cl_ctx,
         if (!speech_rate::retime(cl_ctx, queue, F0_out, harmonic_f0, timing, 1)) return -1;
     }
     HarmonicJob source;
-    const bool parallel = synthesis::plan.optimized();
+    const bool parallel = synthesis::plan.overlapHarmonics();
     if ((parallel || timing.compress()) &&
         source.prepare(queue, harmonic_f0, weights, timing.generator * 2, parallel)) {
         NNOPT_ERROR("Early harmonic preparation failed");
