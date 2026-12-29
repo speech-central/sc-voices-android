@@ -687,19 +687,177 @@ class KokoroSessionTest {
 
     @Test fun unresponsiveWorkerRetirementHasDeadlineAndNeverOverlaps() = runBlocking {
         var starts = 0
-        fixture({
-            starts++
-            FakeProcess(refuseExit = true) { p, line -> p.success(line.split(' ')[1]) }
-        }, retirementTimeout = 80) { session ->
-            val first = session.beginRequest()
-            session.start(first, "heart", "en-us")
-            session.finishRequest(first)
-            val second = session.beginRequest()
-            try { session.start(second, "bella", "en-us"); fail("Expected retirement timeout") }
-            catch (error: IOException) { assertTrue(error.message!!.contains("did not retire")) }
-            session.finishRequest(second)
-            assertEquals(1, starts)
+        val old = FakeProcess(refuseExit = true) { p, line -> p.success(line.split(' ')[1]) }
+        try {
+            fixture({
+                starts++
+                old
+            }, retirementTimeout = 80) { session ->
+                val first = session.beginRequest()
+                session.start(first, "heart", "en-us")
+                session.finishRequest(first)
+                val second = session.beginRequest()
+                try { session.start(second, "bella", "en-us"); fail("Expected retirement timeout") }
+                catch (error: IOException) { assertTrue(error.message!!.contains("did not retire")) }
+                session.finishRequest(second)
+                assertEquals(1, starts)
+            }
+        } finally { old.exitNow() }
+    }
+
+    @Test fun recreationWaitsForExitAcrossBothHostsAndPreload() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-rebind").toFile()
+        val voice = namedVoice("af_heart")
+        try {
+            File(dir, "libkokoro.so").createNewFile()
+            File(dir, "libkokoro_service.so").createNewFile()
+            for (mode in KokoroWorkerMode.entries) {
+                val old = FakeProcess(refuseExit = true) { _, _ -> }
+                val launched = CountDownLatch(1)
+                fun launch(builder: ProcessBuilder): Process {
+                    launched.countDown()
+                    assertFalse("Launched ${builder.command()[0]} before confirmed exit", old.isAlive)
+                    return FakeProcess { p, line -> p.success(line.split(' ')[1]) }
+                }
+                val first = KokoroSession(dir.path, dir, { old }, serviceProcessFactory = { old })
+                val next = KokoroSession(dir.path, dir, ::launch, serviceProcessFactory = ::launch)
+                try {
+                    first.preload(mode, GeneratorProfile.STANDARD, voice)
+                    first.close()
+                    val other = KokoroWorkerMode.entries.first { it != mode }
+                    val start = async(start = CoroutineStart.UNDISPATCHED) {
+                        if (mode == KokoroWorkerMode.EXECUTABLE) next.preload(other, GeneratorProfile.STANDARD, voice)
+                        val req = next.beginRequest(other)
+                        next.start(req, voice.localPath, voice.phonemizerVoice)
+                        next.speak(req, "Hello.", 1f) {}
+                        next.finishRequest(req)
+                    }
+                    assertFalse(launched.await(100, TimeUnit.MILLISECONDS))
+                    old.exitNow()
+                    withTimeout(2000) { start.await() }
+                    assertEquals(0L, launched.count)
+                } finally {
+                    if (old.isAlive) old.exitNow()
+                    first.close()
+                    next.close()
+                }
+            }
+        } finally { dir.deleteRecursively() }
+        Unit
+    }
+
+    @Test fun abandonedSessionKeepsReservationUntilLateFactoryReturnsAndChildExits() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-late-factory").toFile()
+        File(dir, "libkokoro.so").createNewFile()
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        val nextLaunch = CountDownLatch(1)
+        val old = FakeProcess(refuseExit = true) { _, _ -> }
+        val a = KokoroSession(dir.path, dir, {
+            entered.countDown()
+            // Model a launch that cannot be interrupted by shutdownNow.
+            while (true) try { unblock.await(); break } catch (_: InterruptedException) {}
+            returned.countDown()
+            old
+        })
+        val b = KokoroSession(dir.path, dir, {
+            nextLaunch.countDown()
+            assertFalse(old.isAlive)
+            FakeProcess { _, _ -> }
+        })
+        try {
+            val first = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { a.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, namedVoice("af_heart")) }
+            }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            a.close()
+            assertTrue(first.await().isFailure)
+            val second = async(start = CoroutineStart.UNDISPATCHED) {
+                b.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, namedVoice("af_alloy"))
+            }
+            assertFalse(nextLaunch.await(100, TimeUnit.MILLISECONDS))
+            unblock.countDown()
+            assertTrue(returned.await(2, TimeUnit.SECONDS))
+            assertFalse(nextLaunch.await(100, TimeUnit.MILLISECONDS))
+            old.exitNow()
+            withTimeout(2000) { second.await() }
+            assertEquals(0L, nextLaunch.count)
+        } finally {
+            unblock.countDown()
+            if (old.isAlive) old.exitNow()
+            a.close()
+            b.close()
+            dir.deleteRecursively()
         }
+    }
+
+    @Test fun crossSessionTimeoutAndCancelledWaitCannotFreeAnotherOwner() = runBlocking {
+        val dir = Files.createTempDirectory("kokoro-owner").toFile()
+        File(dir, "libkokoro.so").createNewFile()
+        val owner = FakeProcess(refuseExit = true) { _, _ -> }
+        val starts = java.util.concurrent.atomic.AtomicInteger()
+        val a = KokoroSession(dir.path, dir, { owner })
+        val b = KokoroSession(dir.path, dir, {
+            starts.incrementAndGet()
+            FakeProcess { _, _ -> }
+        }, retirementTimeoutMs = 120)
+        val v = namedVoice("af_heart")
+        try {
+            a.preload(KokoroWorkerMode.EXECUTABLE, GeneratorProfile.STANDARD, v)
+            a.close()
+            val cancel = b.beginRequest()
+            val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+                runCatching { b.start(cancel, v.localPath, v.phonemizerVoice) }
+            }
+            b.requestCancel(cancel)
+            withTimeout(1000) { waiting.await() }
+            b.finishRequest(cancel)
+            val r = b.beginRequest()
+            val failure = runCatching { startAfterAbortedStartup(b, r) }.exceptionOrNull()
+            assertTrue(failure is IOException && "did not retire" in failure.message.orEmpty())
+            assertEquals(0, starts.get())
+            b.finishRequest(r)
+            owner.exitNow()
+            val retry = b.beginRequest()
+            withTimeout(2000) { b.start(retry, v.localPath, v.phonemizerVoice) }
+            b.finishRequest(retry)
+            assertEquals(1, starts.get())
+        } finally {
+            if (owner.isAlive) owner.exitNow()
+            a.close()
+            b.close()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun pressureIsConsumedOnceAtTheEndOfTheEntireRequest() = runBlocking {
+        val spawned = CopyOnWriteArrayList<FakeProcess>()
+        fixture({ FakeProcess { p, line -> p.success(line.split(' ')[1]) }.also { spawned.add(it) } }) { session ->
+            val r = session.beginRequest()
+            session.start(r, "heart", "en-us")
+            repeat(2) {
+                session.releaseIdleWorker("test pressure")
+                session.speak(r, "Still reading.", 1f) {}
+                assertTrue(spawned.single().isAlive)
+            }
+            session.finishRequest(r)
+            assertTrue(spawned.single().ended.await(1, TimeUnit.SECONDS))
+            repeat(2) {
+                val next = session.beginRequest()
+                session.start(next, "heart", "en-us")
+                session.finishRequest(next)
+            }
+            assertEquals(2, spawned.size)
+            assertTrue(spawned.last().isAlive)
+            session.releaseIdleWorker("idle pressure")
+            assertTrue(spawned.last().ended.await(1, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test fun hiddenActivityIsNotALowMemorySignal() {
+        for (level in listOf(0, 5, 20)) assertFalse(isWorkerMemoryPressure(level))
+        for (level in listOf(10, 15, 40, 60, 80)) assertTrue(isWorkerMemoryPressure(level))
     }
 
     @Test fun idleWorkerReleasesNativeMemory() = runBlocking {

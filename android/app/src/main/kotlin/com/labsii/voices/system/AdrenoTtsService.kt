@@ -7,7 +7,6 @@
 package com.labsii.voices.system
 
 import android.content.BroadcastReceiver
-import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -27,6 +26,7 @@ import com.labsii.voices.runner.KokoroModelManager
 import com.labsii.voices.runner.KokoroRate
 import com.labsii.voices.runner.KokoroPitch
 import com.labsii.voices.runner.KokoroSession
+import com.labsii.voices.runner.isWorkerMemoryPressure
 import com.labsii.voices.settings.AppSettings
 import com.labsii.voices.settings.SettingsSnapshot
 import com.labsii.voices.runner.GeneratorProfile
@@ -539,10 +539,15 @@ class AdrenoTtsService : TextToSpeechService() {
         super.onDestroy()
     }
 
-    @Suppress("DEPRECATION") // Includes UI-hidden/background hints on newer Android releases.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::session.isInitialized) session.releaseIdleWorker("Android low memory")
+    }
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW && ::session.isInitialized) {
+        if (isWorkerMemoryPressure(level) && ::session.isInitialized) {
             session.releaseIdleWorker("Android memory pressure ($level)")
         }
     }

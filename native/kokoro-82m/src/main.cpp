@@ -56,9 +56,7 @@
 #include "benchmark.h"  // BenchmarkTimer + NNOPT_BENCH_FIRST_TOKEN — see prefill/decode call sites below
 #include "profiler.h"   // KernelProfiler::dump_summary — dormant unless NNOPT_PROFILE=1.
 
-extern "C" void nnopt_gen_reclaim_scratch_after_drain();
-extern "C" int nnopt_gen_trim_scratch_between_utterances(cl_command_queue queue);
-extern "C" size_t nnopt_gen_scratch_retained_bytes();
+#include "ops/generator_memory.h"
 
 
 #include "load_bin.h"    // load_int32_bin, load_float_bin (fixture loaders)
@@ -539,9 +537,9 @@ int main(int argc, char** argv) {
 #ifdef __ANDROID__
         char driver[512] = {};
         clGetDeviceInfo(device, CL_DRIVER_VERSION, sizeof(driver)-1, driver, nullptr);
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.9 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.10 sayv=1 energy=2 marks=1 tid=%d driver=%zu\n", (int)gettid(), std::hash<std::string>{}(driver));
 #else
-        std::fprintf(stderr, "ready. protocol=3 build=1.0.9 sayv=1 energy=2 marks=1\n");
+        std::fprintf(stderr, "ready. protocol=3 build=1.0.10 sayv=1 energy=2 marks=1\n");
 #endif
         std::fflush(stderr);
         TtsCommandReader reader(STDIN_FILENO);
@@ -765,7 +763,7 @@ int main(int argc, char** argv) {
                 // Acknowledgement means the GPU has actually drained. If this
                 // hangs, Android's request-scoped watchdog retires this worker.
                 nnopt_tts_stage("cancel_drain_begin");
-                if (clFinish(cl_ctx.queue()) != CL_SUCCESS) {
+                if (nnopt_gen_trim_scratch_between_utterances(cl_ctx.queue(), true) != 0) {
                     NNOPT_ERROR("OpenCL queue drain failed after cancellation");
                     finish("ERROR"); return 7;
                 }

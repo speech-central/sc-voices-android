@@ -6,6 +6,9 @@ export OPENCL_INCLUDE_DIR="${OPENCL_INCLUDE_DIR:-$PWD/native/kokoro-82m/tests/st
 temp_dir=$(mktemp -d)
 trap 'rm -rf -- "$temp_dir"' EXIT
 bash scripts/test_native_control.sh
+n=native/kokoro-82m
+"${CXX:-c++}" -std=c++17 -O2 -I"$n/tests/stub" -I"$n/src" "$n/tests/generator_memory_test.cpp" -o "$temp_dir/memory"
+"$temp_dir/memory"
 bash scripts/test_native_diagnostics.sh
 bash scripts/test_dispatch.sh
 bash scripts/test_harmonic_overlap.sh

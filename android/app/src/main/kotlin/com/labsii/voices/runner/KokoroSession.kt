@@ -45,6 +45,7 @@ class KokoroSession internal constructor(
     private val startupTimeoutMs: Long = START_TIMEOUT_MS,
     private val appContext: Context? = null,
     private val serviceProcessFactory: ((ProcessBuilder) -> Process)? = null,
+    private val coordinator: WorkerCoordinator = WorkerCoordinator.application,
 ) {
     enum class GpuPriority(val setting: String) {
         LOW("low"),
@@ -78,6 +79,7 @@ class KokoroSession internal constructor(
     private var active: Request? = null
     private var bound: Worker? = null
     private var closed = false
+    private var deferredPressure: String? = null // guarded by lock, consumed at request completion
     private var idleRetirement: ScheduledFuture<*>? = null
     private val ids = AtomicLong()
 
@@ -135,7 +137,8 @@ class KokoroSession internal constructor(
         }
     }
 
-    private class Worker(val process: Process, val key: String, val switchable: Boolean) {
+    private class Worker(val process: Process, val key: String, val switchable: Boolean,
+                         val lease: WorkerCoordinator.Lease) {
         @Volatile var evidence: ((String) -> Unit)? = null
         @Volatile var tid = 0
         @Volatile var driver = ""
@@ -151,8 +154,12 @@ class KokoroSession internal constructor(
         val commands = Executors.newSingleThreadExecutor { r ->
             Thread(r, "kokoro-control").apply { isDaemon = true }
         }
-        val writer = process.outputStream.bufferedWriter(Charsets.UTF_8)
-        val pcm = DataInputStream(process.inputStream)
+        lateinit var writer: java.io.BufferedWriter
+        lateinit var pcm: DataInputStream
+        fun connectPipes() {
+            writer = process.outputStream.bufferedWriter(Charsets.UTF_8)
+            pcm = DataInputStream(process.inputStream)
+        }
         val retiring = AtomicBoolean()
         val retired = CompletableDeferred<Unit>()
         val lastNativeError = AtomicReference<String?>(null)
@@ -195,7 +202,9 @@ class KokoroSession internal constructor(
             if (request.deviceTest) bound?.let { retire(it, "device test complete") }
             bound?.evidence = null
             bound = null
-            scheduleIdleRetirement()
+            val pressure = deferredPressure
+            deferredPressure = null
+            if (pressure != null) releaseIdleWorker(pressure) else scheduleIdleRetirement()
         }
     }
 
@@ -230,10 +239,17 @@ class KokoroSession internal constructor(
 
     /** Free the warm model when Android reports pressure and no request owns it. */
     fun releaseIdleWorker(reason: String) = synchronized(lock) {
-        if (!closed && active == null) {
-            pendingStartup?.takeIf { it.preload }?.let { abortStartup(it, IOException(reason)) }
-            worker?.let { retire(it, reason) }
+        if (closed) return@synchronized
+        if (active != null) {
+            deferredPressure = reason
+            if (diagnosticsEnabled) Log.i(TAG, "KOKORO_PRESSURE event=deferred request=${active?.id}")
+            return@synchronized
         }
+        idleRetirement?.cancel(false)
+        idleRetirement = null
+        pendingStartup?.takeIf { it.preload }?.let { abortStartup(it, IOException(reason)) }
+        if (diagnosticsEnabled) Log.i(TAG, "KOKORO_PRESSURE event=release token=${worker?.lease?.id}")
+        worker?.let { retire(it, reason) }
         Unit
     }
 
@@ -311,6 +327,7 @@ class KokoroSession internal constructor(
 
     private fun abortStartup(attempt: Startup, error: Throwable): Boolean = synchronized(lock) {
         if (!attempt.finished.compareAndSet(false, true)) return@synchronized false
+        coordinator.wakeCancelledStartup()
         attempt.target?.let { retire(it, "startup aborted: ${attempt.stage.get()}") }
         attempt.result.completeExceptionally(error)
         true
@@ -410,12 +427,34 @@ class KokoroSession internal constructor(
             else remove("NNOPT_DIAGNOSTICS")
         }
         if (aborted()) return
-        startupStage(attempt, "process_create")
-        request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} launch=true")
         val factory = if (request.mode == KokoroWorkerMode.ANDROID_SERVICE)
             serviceProcessFactory ?: throw IOException("Android service factory is unavailable") else processFactory
-        val started = Worker(factory(builder), key, voice != null).also {
-            it.evidence = request.evidence
+        startupStage(attempt, "application_worker_exit")
+        val lease = coordinator.reserve(request.mode, diagnosticsEnabled, retirementTimeoutMs, ::aborted) ?: return
+        // A timeout or close cannot release this reservation while a factory may
+        // still return a live child. It is handed to the retirement observer.
+        val process = try {
+            if (aborted()) {
+                coordinator.abandonLaunch(lease)
+                return
+            }
+            startupStage(attempt, "process_create")
+            request.evidence?.invoke("KOKORO_HOST mode=${request.mode.id} launch=true")
+            coordinator.creating(lease)
+            factory(builder)
+        } catch (failure: Throwable) {
+            coordinator.abandonLaunch(lease)
+            throw failure
+        }
+        coordinator.created(lease, process)
+        val started = Worker(process, key, voice != null, lease)
+        try {
+            started.connectPipes()
+            started.evidence = request.evidence
+        } catch (failure: Throwable) {
+            // A partially initialized worker still owns a live process.
+            retire(started, "could not connect native pipes")
+            throw failure
         }
         val accepted = synchronized(lock) {
             // Track even a late launch, so a replacement cannot overlap it.
@@ -720,7 +759,7 @@ class KokoroSession internal constructor(
                             if (diagnosticsEnabled) {
                                 // Report the binary's own build marker, not just
                                 // the Kotlin app version, to expose stale staging.
-                                Log.i(TAG, "KOKORO_NATIVE_READY worker=${System.identityHashCode(target.process)} $line")
+                                Log.i(TAG, "KOKORO_NATIVE_READY worker=${System.identityHashCode(target.process)} $line token=${target.lease.id}")
                             }
                             target.ready.complete(Unit)
                         } else if (line.startsWith("KOKORO_PCM_BEGIN ")) {
@@ -789,8 +828,8 @@ class KokoroSession internal constructor(
                     terminate(target, force = true)
                     if (!target.process.waitFor(2, TimeUnit.SECONDS)) throw IOException("Native worker did not exit")
                 }
+                coordinator.exited(target.lease)
                 target.retired.complete(Unit)
-                if (diagnosticsEnabled) Log.i(TAG, "Native worker exited id=$workerId")
             } catch (t: Throwable) {
                 target.retired.completeExceptionally(t)
                 Log.e(TAG, "Worker retirement failed id=$workerId", t)

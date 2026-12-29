@@ -1,3 +1,11 @@
+# SC Kokoro 1.0.10 (119) · Tablet test build
+
+- Coordinate native worker launches across TTS service instances. A replacement waits for the previous launch to resolve and its worker to exit, including during preloading and recovery.
+- Finish the active utterance before acting on memory pressure. Hiding the settings screen alone keeps the worker warm.
+- Reclaim oversized generator scratch buffers after cancellation using the existing GPU drain.
+- Release partial DOT8 weight allocations and incomplete generator buffers when setup fails.
+- In debug builds, record worker launch, exit confirmation, replacement timing and deferred memory pressure. See [tablet checks](TEST_FIRST.md).
+
 # SC Kokoro 1.0.9 (118)
 
 - Speed up standard-mode speech synthesis on Samsung Xclipse 550 and 960 GPUs using optimized FP16 matrix operations.

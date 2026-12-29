@@ -23,6 +23,8 @@
 #include "harmonic_job.h"
 #include "window_kernel.h"
 #include "dot8_window.h"
+#include "dot8_weights.h"
+#include "generator_memory.h"
 #include "c_windows.h"
 #include "texture_conv.h"
 #include "precise_conv.h"
@@ -1942,7 +1944,7 @@ static GenArena g_gen_arena;
 static bool g_gen_arena_active = false;
 extern "C" size_t nnopt_gen_scratch_retained_bytes() { return g_gen_arena.retained; }
 
-// Call only after a failed graph unwinds and clFinish drains its queue.
+// Reclaim only after clFinish has successfully drained the queue.
 extern "C" void nnopt_gen_reclaim_scratch_after_drain() {
     const size_t bytes = g_gen_arena.retained;
     g_gen_arena.reclaimAfterDrain();
@@ -1950,16 +1952,6 @@ extern "C" void nnopt_gen_reclaim_scratch_after_drain() {
         std::fprintf(stderr, "KOKORO_MEMORY scratch_reclaimed_bytes=%zu\n", bytes);
         std::fflush(stderr);
     }
-}
-
-// Called only between complete streaming utterances. A rare long chunk must
-// not pin its large arena allocations for the rest of a reading session.
-extern "C" int nnopt_gen_trim_scratch_between_utterances(cl_command_queue queue) {
-    constexpr size_t kRetainedLimit = 512ULL * 1024 * 1024;
-    if (g_gen_arena.retained <= kRetainedLimit) return 0;
-    if (clFinish(queue) != CL_SUCCESS) return -1;
-    nnopt_gen_reclaim_scratch_after_drain();
-    return 0;
 }
 
 // All generator-path buffer releases funnel through this: forwards to
@@ -2893,44 +2885,7 @@ static cl_mem get_wn_conv_weight_image(OpenCLContext& cl_ctx, Weights& weights, 
     return it->second.Wimg;
 }
 
-// Packed-int8 weights for the dot8 conv path: wq [oc][k][Cq] uints + per-oc
-// scale + per-oc Σw_q. Built once per prefix from the fp16 weight image.
-struct I8WCache { cl_mem wq = nullptr; cl_mem sw = nullptr; cl_mem wsum = nullptr; };
 static std::unordered_map<std::string, I8WCache> g_i8_wcache;
-
-static bool get_wn_conv_weight_dot8(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
-                                    const std::string& prefix, cl_mem Wimg,
-                                    int C_out, int C_in, int K, int K_pad,
-                                    I8WCache* out) {
-    auto it = g_i8_wcache.find(prefix);
-    if (it != g_i8_wcache.end()) { *out = it->second; return it->second.wq != nullptr; }
-    I8WCache e;
-    cl_int err = CL_SUCCESS;
-    size_t wq_bytes = (size_t)C_out * K * (C_in / 4) * sizeof(cl_uint);
-    e.wq   = clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE, wq_bytes, nullptr, &err);
-    e.sw   = clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE, (size_t)C_out * sizeof(float), nullptr, &err);
-    e.wsum = clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE, (size_t)C_out * sizeof(cl_int), nullptr, &err);
-    if (!e.wq || !e.sw || !e.wsum) {
-        g_i8_wcache[prefix] = I8WCache{};   // cache the failure, don't retry
-        return false;
-    }
-    clSetKernelArg(g_ki8_wpack, 0, sizeof(cl_mem), &Wimg);
-    clSetKernelArg(g_ki8_wpack, 1, sizeof(cl_mem), &e.wq);
-    clSetKernelArg(g_ki8_wpack, 2, sizeof(cl_mem), &e.sw);
-    clSetKernelArg(g_ki8_wpack, 3, sizeof(cl_mem), &e.wsum);
-    clSetKernelArg(g_ki8_wpack, 4, sizeof(int), &C_in);
-    clSetKernelArg(g_ki8_wpack, 5, sizeof(int), &K);
-    clSetKernelArg(g_ki8_wpack, 6, sizeof(int), &K_pad);
-    size_t gws = (size_t)C_out * 64;
-    size_t lws = 64;
-    if (nnopt_enqueue_profiled(queue, g_ki8_wpack, 1, nullptr, &gws, &lws, 0, nullptr, nullptr) != CL_SUCCESS) {
-        g_i8_wcache[prefix] = I8WCache{};
-        return false;
-    }
-    g_i8_wcache[prefix] = e;
-    *out = e;
-    return true;
-}
 
 // All-half conv (half in/W/acc/out). Resblock shapes only.
 static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queue queue,
@@ -2968,7 +2923,7 @@ static int conv1d_wn_hh(OpenCLContext& cl_ctx, Weights& weights, cl_command_queu
         int Kp = 0, Co2, Ci2, K2;
         cl_mem Wimg = get_wn_conv_weight_image(cl_ctx, weights, queue, prefix, &Co2, &Ci2, &K2, &Kp);
         I8WCache wc;
-        if (Wimg && get_wn_conv_weight_dot8(cl_ctx, weights, queue, prefix, Wimg,
+        if (Wimg && get_wn_conv_weight_dot8(g_i8_wcache, cl_ctx.context(), g_ki8_wpack, queue, prefix, Wimg,
                                             C_out, C_in, K, Kp, &wc)) {
             int Cq = C_in / 4;
             // +4 rows slack: the 4-ol tile tail reads past L_out-1; quant fills
@@ -3929,7 +3884,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
     // stft rows = 60·T+1), so capacity T_cap covers any chunk with T ≤ T_cap.
     // Streaming chunks vary in length — realloc per T change was arena churn
     // that kept sustained RTF above 1.0.
-    if (T_dec_final > s_gr.T_cap) {
+    auto release_boundary = [] {
         if (s_gr.har)   clReleaseMemObject(s_gr.har);
         if (s_gr.x)     clReleaseMemObject(s_gr.x);
         if (s_gr.refs)  clReleaseMemObject(s_gr.refs);
@@ -3939,6 +3894,10 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         if (s_gr.audio) clReleaseMemObject(s_gr.audio);
         s_gr.har = s_gr.x = s_gr.refs = s_gr.cpost = nullptr;
         s_gr.mag = s_gr.phase = s_gr.audio = nullptr;
+        s_gr.T_cap = -1;
+    };
+    if (T_dec_final > s_gr.T_cap) {
+        release_boundary();
         // 1/8 headroom so chunk-length jitter doesn't regrow the buffers
         s_gr.T_cap = T_dec_final + T_dec_final / 8;
         ++g_gen_arena.generation;   // boundary handles changed → recordings stale
@@ -3969,6 +3928,7 @@ extern "C" int op_decoder_gpu_fp32(OpenCLContext& cl_ctx, Weights& weights, cl_c
         s_gr.audio = clCreateBuffer(cl_ctx.context(), CL_MEM_READ_WRITE, sizeof(float) * t_audio_max, nullptr, &aerr);
         if (aerr != CL_SUCCESS || !s_gr.har || !s_gr.x || !s_gr.refs || !s_gr.cpost ||
             !s_gr.mag || !s_gr.phase || !s_gr.audio) {
+            release_boundary();
             g_gen_arena_active = false;
             NNOPT_ERROR("gen persistent buffer alloc failed");
             return -1;

@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.9** uses Android version code **118** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.10** uses Android version code **119** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -76,6 +76,8 @@ Leave **Compatibility mode** on **Automatic** for normal reading. Setup tests re
 When Android creates the TTS service, the engine starts reading the installed model in the background. It checks the installation and saved host and generator settings, then preloads the worker. Reading uploads follow tensor offsets in the model file. A burst of Android discovery calls shares an installed voice list, invalidated on installation or repair. A client that only needs the list should call `TextToSpeech.shutdown()` promptly.
 
 A reading command identifies the voice and pronunciation language together. Changing the narrator loads the new voice pack on the worker thread. A language change also selects a new eSpeak voice. The worker keeps the model, GPU context and compiled programs across these requests. Host and generator changes, installation updates, failures, service destruction, memory pressure or two minutes of inactivity can still require a new worker.
+
+When the TTS service restarts within the same application process, a new launch waits for the previous worker to exit. The startup thread can wait up to five seconds for this handoff. A timeout blocks that launch. An unresolved process creation still owns its slot. Reusing a warm worker adds no wait. Memory pressure during a request takes effect at the end of the utterance.
 
 The automatic compatibility check and reference fallback use the original fixed-voice path. Short-interval rebinds can benefit from warm system caches. Measure starts after inactivity separately.
 
@@ -155,7 +157,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.9**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.10**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 

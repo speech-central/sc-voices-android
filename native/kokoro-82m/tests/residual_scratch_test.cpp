@@ -33,7 +33,7 @@ extern "C" cl_int CL_API_CALL clReleaseMemObject(cl_mem mem) {
 static int drains;
 extern "C" cl_int CL_API_CALL clFinish(cl_command_queue) { ++drains; return CL_SUCCESS; }
 
-static void graph(OpenCLContext& ctx, int frames, bool reuse, bool half_in, bool half_out) {
+static void graph(OpenCLContext& ctx, int frames, bool reuse, bool half_in, bool half_out, bool compact=false) {
     g_gen_arena.reset();
     std::set<cl_mem> active;
     for (int stage=0; stage<2; ++stage) {
@@ -47,21 +47,25 @@ static void graph(OpenCLContext& ctx, int frames, bool reuse, bool half_in, bool
             ResidualScratch single;
             auto& work = reuse ? shared : single;
             auto before = g_gen_arena.pos;
-            assert(work.prepare(ctx,C,T,half_in,half_out));
-            assert(g_gen_arena.pos == before + (reuse && i ? 0 : 4));
-            for (auto m : {work.tmp1,work.tmp2,work.c1,work.c2}) {
+            assert(work.prepare(ctx,C,T,half_in,half_out,compact));
+            assert(g_gen_arena.pos == before + (reuse && i ? 0 : (compact ? 2 : 4)));
+            assert((work.tmp1 == work.tmp2) == compact);
+            assert((work.c1 == work.c2) == compact);
+            std::set<cl_mem> distinct{work.tmp1,work.tmp2,work.c1,work.c2};
+            assert(distinct.size() == (compact ? 2 : 4));
+            for (auto m : distinct) {
                 if (reuse && i) assert(active.count(m) == 1);
                 else assert(active.insert(m).second);
                 assert(live.count(m) == 1);
                 bool half = (m == work.tmp1 || m == work.tmp2) ? half_in : half_out;
                 assert(m->bytes >= size_t(C)*T*(half ? 2 : 4));
             }
-            assert(!work.prepare(ctx,C,T+1,half_in,half_out));
-            assert(!work.prepare(ctx,C,T,!half_in,half_out));
+            assert(!work.prepare(ctx,C,T+1,half_in,half_out,compact));
+            assert(!work.prepare(ctx,C,T,!half_in,half_out,compact));
         }
     }
     assert(total == g_gen_arena.retained);
-    assert(active.size() == (reuse ? 16 : 40));
+    assert(active.size() == (compact ? 12 : (reuse ? 16 : 40)));
 }
 
 int main() {
@@ -90,6 +94,16 @@ int main() {
         assert(live.empty());
     }
     assert(drains==1);
+    // The compact Adreno layout aliases two temporary pairs. Small cancels
+    // preserve reusable memory, large cancels reclaim it with just one drain.
+    graph(ctx,110,true,true,true,true);
+    auto small = total;
+    assert(nnopt_gen_trim_scratch_between_utterances(nullptr,true)==0);
+    assert(drains==2 && total==small && small>0);
+    g_gen_arena.get(nullptr,480ULL*1024*1024);
+    assert(total > 512ULL*1024*1024);
+    assert(nnopt_gen_trim_scratch_between_utterances(nullptr,true)==0);
+    assert(drains==3 && total==0 && live.empty());
     // Partial allocation, abort, drain and fresh smaller graph.
     g_gen_arena.budget=16*1024*1024;
     try { graph(ctx,110,true,false,false); assert(false); }
