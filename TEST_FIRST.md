@@ -1,13 +1,13 @@
-# SC Kokoro 1.0.10 (119)
+# SC Kokoro 1.0.11 (120)
 
 ## Tablet check for worker replacement
 
-Build the debug variant with `./build_android.sh debug` and install `android/app/build/outputs/apk/debug/app-debug.apk` on the SM-X210. Use the same debug signing key as the earlier installation to retain app data. Open **SC Kokoro Debug** and finish setup. Confirm version **1.0.10 (119)**. Keep the previous host, compatibility profile, speech rate and pitch. The preview variant omits the detailed logs.
+Build the debug variant with `./build_android.sh debug` and install `android/app/build/outputs/apk/debug/app-debug.apk` on the SM-X210. Use the same debug signing key as the earlier installation to retain app data. Open **SC Kokoro Debug** and finish setup. Confirm version **1.0.11 (120)**. Keep the previous host, compatibility profile, speech rate and pitch. The preview variant omits the detailed logs.
 
 1. Start log capture before connecting to the engine. This command keeps the existing log buffer intact.
 
    ```sh
-   adb logcat -T 1 -v threadtime KokoroSession:I AdrenoTtsService:I TtsBurst:I '*:S' > kokoro-119.txt
+   adb logcat -T 1 -v threadtime KokoroSession:I AdrenoTtsService:I TtsBurst:I '*:S' > kokoro-120.txt
    ```
 
 2. Use the existing TTS Benchmark with only **SC Kokoro Debug** selected. Repeat the Quick test with **af_heart** at 1×, including Serial, Queued and Startup & delivery. Repeat with **af_alloy** as a control. Save each JSON report. If using Burst diagnostic, retain its existing 0 / 50 ms settings.
@@ -20,7 +20,7 @@ Within one application PID, follow the monotonically increasing `token` on `KOKO
 
 - `event=wait` means a previous worker or its pending launch still owns the slot. A launch that throws before it returns a process ends with `event=launch_abandoned`.
 - For a replacement, expect `event=exit_confirmed` for the previous token before `event=create_begin` for the new token. `gapMs` measures elapsed time from exit observation to launch. A value of -1 means no earlier exit timestamp is available. The existing `destroy_returned` only confirms the termination call returned.
-- `event=created` means the process handle exists. For the private service this can precede binding. Check `KOKORO_NATIVE_READY` for the same worker and `build=1.0.10` before assuming native startup completed. Exit confirmation uses process exit for the executable and the service host's death notification for a running private worker. It does not measure driver memory reclamation.
+- `event=created` means the process handle exists. For the private service this can precede binding. Check `KOKORO_NATIVE_READY` for the same worker and `build=1.0.11` before assuming native startup completed. Exit confirmation uses process exit for the executable and the service host's death notification for a running private worker. It does not measure driver memory reclamation.
 - `KOKORO_STARTUP` with `stage=reuse_ready` indicates a warm request. If the repeated short sentence stalls with the same worker, also inspect the last `KOKORO_STAGE`, `KOKORO_DEADLINE`, `KOKORO_CALLBACK` and `KOKORO_IO` lines.
 - `KOKORO_PRESSURE event=deferred` during synthesis should be followed by `event=release` at the request boundary unless the service is destroyed first. A cancellation drains the queue once. The scratch arena is released above 512 MiB and otherwise stays warm.
 
@@ -32,11 +32,14 @@ Within one application PID, follow the monotonically increasing `token` on `KOKO
 
 ## Adaptive pause checks
 
-1. Try the SM-X210 and a faster phone with Heart at 1×. Complete setup and compare the same passage before and after a two-minute idle gap. In a debug build, filter Logcat for `KOKORO_PAUSE` and ignore lines with `setup=true`.
-2. Queue “She stopped,” then “and listened.” as separate requests. Send `standalone=false` on the first one. Both modes can shorten a long trailing pause after the comma. Repeat with the parameter omitted or true to verify that the whole final tail remains.
-3. Repeat with “She stopped” and with “She stopped —” as the first request. In `COMMA_ONLY` mode the engine preserves the original audio at both ends. In `FULL` mode, check for shorter excessive gaps and intact consonants. Also try a sentence longer than 320 characters with a comma near character 280.
-4. Read several normal sentences with the screen on. Switch voices, pitch and rate without leaving a two-minute gap. Check that the logged mode stays fixed. After at least three qualifying HIGH chunks at one rate, wait two minutes and resume at that rate. Compare the new choice with the median measured speed. Restart the service without clearing data and repeat.
-5. Repeat with an existing installation after an update. Try a cancellation, then locked LOW reading. Verify that these requests do not change the next decision. Check file synthesis and playback separately.
+Use a debug build to inspect `KOKORO_PAUSE` and an [optimized preview](docs/EXPERIMENTS.md) for performance comparisons. Run Heart at 1× on the SM-X210 and a faster phone. Use the actual engine package as the prefix on every Bundle key.
+
+1. Send “She stopped,” and a longer clause containing commas without either signal. Expect `source=DEFAULT trim=true scale=1.0`. Short natural gaps may stay unchanged.
+2. With no deadline, send `standalone=false` and then true in separate requests. Both start with `source=OPENING`. Compare a short heading and a long sentence. Verify that the decision accounts for playable length and generation time.
+3. On the same multi-clause text, measure wall time first. Try deadlines at `SystemClock.elapsedRealtime()` plus the measured duration plus 20000, 12000, 7500, 3500 and 500 ms. Repeat with the Boolean absent, true and false. Use the measured `reserveMs` and `projectedMs` at PCM arrival to interpret each run. The expected source is always `DEADLINE`.
+4. Near real time check 1.0, 1.1, 1.2 and 1.3 against [the decision table](README.md#adaptive-decision-table). At any scale above 1.0 verify `trim=false`. Listen for intact breaths and consonants. Confirm that only qualifying internal pauses grow. No expansion is expected in a one-word heading. After 1.3×, repeat ample deadlines. Check for one step down per three consecutive comfortable requests until trimming resumes. Verify immediate escalation when reserve falls again. Listen for artifacts near commas and 50 ms gaps on the SM-X210.
+5. Compare matched recordings. Sum input and output sample counts across the chunk because a later block can restore a held tail. Check first and last speech boundaries, multi-block joins, and the last word before cancellation. Repeat at several reading rates. Test long passages with repeated requests and measure actual underruns and total reading time in Speech Central.
+6. Run setup, seek and cancel, switch voices and test locked LOW reading. Confirm that added PCM never counts toward learned model speed and setup audio stays unchanged. Confirm that the production voice list has no experimental aliases.
 
 ## GPU regression check
 
@@ -54,7 +57,7 @@ Use Speech Central with variable pitch and future deadlines. After calibration, 
 
 ## Automatic power selection on the SM-X210
 
-1. Install the preview. If the debug certificate differs, remove only the previous preview first. Open **SC Kokoro 1.0.10**, finish setup if prompted and check the Speech Central card and its controlled-test qualification.
+1. Install the preview. If the debug certificate differs, remove only the previous preview first. Open **SC Kokoro 1.0.11**, finish setup if prompted and check the Speech Central card and its controlled-test qualification.
 2. Install [SC Buffer Lab](scripts/diagnostics/buffer-lab/README.md) separately. Allow notifications. Tap **Run buffer test** and leave the screen on for the first two requests. At **Lock the screen now** press the power button once. Wait for the completion notification before waking the tablet.
 3. Tap **Copy results**. Check for an interactive HIGH with a large deadline, HIGH without a deadline and for expired requests, an accepted LOW with sufficient time, and a return to HIGH as the virtual buffer shrinks. Look for gaps, rejected hints, missing reports, or LOW outside the allowed state. The number of LOW selections depends on measurements.
 4. Optionally run **Run optional wake test**. Follow the lock prompt and wake the tablet about five seconds later. Check for LOW followed by HIGH within a single request. The first chunk can finish at LOW after the screen wakes.
@@ -65,7 +68,7 @@ The lab makes temporary speech files without speaker playback. It checks the pol
 
 ## Listening regression test on the SM-X210
 
-Install the preview APK and select **SC Kokoro 1.0.10** in Speech Central. The package is `com.labsii.voices.preview`. It can coexist with the Play Store app. If Android reports a signing conflict with an older preview, building from source with your existing debug key lets you retain its settings.
+Install the preview APK and select **SC Kokoro 1.0.11** in Speech Central. The package is `com.labsii.voices.preview`. It can coexist with the Play Store app. If Android reports a signing conflict with an older preview, building from source with your existing debug key lets you retain its settings.
 
 Use Heart (`af_heart`) at neutral pitch with compatibility set to **Automatic**. Compare the same text in the official app and the candidate. Start at **160%** and **200%**.
 
@@ -88,9 +91,9 @@ Repeat a short sentence with a second voice and a changed pitch. Stop in the mid
 ## Building and broader tablet checks
 
 1. Open `android/` in Android Studio. Select the **preview** build variant and build the APK. From the source root on macOS or Linux, `./build_android.sh preview` runs the build. The project needs the SDK, pinned NDK, JDK and dependencies described in [README.md](README.md).
-2. Install `android/app/build/outputs/apk/preview/app-preview.apk`. Open **SC Kokoro 1.0.10**. Its separate package uses the local debug certificate and the release optimizer. The model download, settings and battery exemption are independent of your other installations.
+2. Install `android/app/build/outputs/apk/preview/app-preview.apk`. Open **SC Kokoro 1.0.11**. Its separate package uses the local debug certificate and the release optimizer. The model download, settings and battery exemption are independent of your other installations.
 3. Finish setup on the SM-X210. Leave compatibility on **Automatic**. Expect standard mode. Check the text, the Speech Central link, bottom controls, status bar, navigation buttons and display cutout in portrait and landscape. Check credits and voice selection with large text.
-4. In Speech Central, select **SC Kokoro 1.0.10**. Check that all 41 voices load. Start with af_heart at 100% speed and pitch. Keep the same TTS client open and switch from Heart to Bella, British Alice, then back to Heart. Check the first word, accent and narrator after each change. Try a different language with matching text. Stop mid-sentence, restart and change voices again. Check that the first sentence plays once and playback resumes without duplicate audio.
+4. In Speech Central, select **SC Kokoro 1.0.11**. Check that all 41 voices load. Start with af_heart at 100% speed and pitch. Keep the same TTS client open and switch from Heart to Bella, British Alice, then back to Heart. Check the first word, accent and narrator after each change. Try a different language with matching text. Stop mid-sentence, restart and change voices again. Check that the first sentence plays once and playback resumes without duplicate audio.
 5. Repeat the earlier mixed-length passage at 115% with pitch variation, on battery and with the screen off. Include short dialogue and the long sentence that split. Verify the preview app's battery exemption before comparing results. Listen for pauses, cutoffs, distortion and pitch changes. Check file export as well.
 6. Switch to compatibility manually, synthesize a short clip, then return to Automatic. Confirm that no benchmark, trace, copy-report or export controls appear in the engine.
 
@@ -98,7 +101,7 @@ Repeat a short sentence with a second voice and a changed pitch. Stop in the mid
 
 After setup, close the reading client and allow the tablet to idle for several minutes. Reopen the client and time the first sentence, then repeat on the same connection. Close and reopen the client within a few seconds and try the same sentence again. Record the actual idle time and treat a quick restart separately from a start after inactivity. The system can keep cached data after either wait.
 
-For discovery only, enumerate voices and immediately shut down the TTS client. Rebind and request a different first voice. Check for a missing first sentence, duplicate audio, or a request that hangs. Use a debug build to confirm one native ready banner across voice changes on the same connection. In 1.0.10 it includes `protocol=3 build=1.0.10 sayv=1 energy=2`. Device setup runs separately.
+For discovery only, enumerate voices and immediately shut down the TTS client. Rebind and request a different first voice. Check for a missing first sentence, duplicate audio, or a request that hangs. Use a debug build to confirm one native ready banner across voice changes on the same connection. In 1.0.11 it includes `protocol=3 build=1.0.11 sayv=1 energy=2`. Device setup runs separately.
 
 ## Package choices
 

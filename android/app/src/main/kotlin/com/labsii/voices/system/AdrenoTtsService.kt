@@ -62,7 +62,7 @@ class AdrenoTtsService : TextToSpeechService() {
     private val timedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
     private val untimedPolicy by lazy { BufferPolicy(TimingStore(applicationContext)) }
     private val pausePolicy by lazy {
-        PausePolicy(TimingStore(applicationContext, "reading-pauses-v1"), KokoroSession.IDLE_TIMEOUT_MS)
+        PausePolicy(TimingStore(applicationContext, "reading-pauses-v1"))
     }
     private val readingPower by lazy { ReadingPower(applicationContext) }
     private lateinit var powerManager: PowerManager
@@ -247,8 +247,9 @@ class AdrenoTtsService : TextToSpeechService() {
             state = current
             activeRequest = current
             val rawDeadline = if (current.deviceTest) 0L else request.params.getLong(bufferKey, 0L)
-            val until = if (rawDeadline > enteredRealMs && rawDeadline - enteredRealMs <= 86_400_000L)
-                rawDeadline else 0L
+            val timing = PausePolicy.Timing(rawDeadline, enteredRealMs,
+                request.params.containsKey("$packageName:standalone"))
+            val until = timing.powerUntilMs
             var baselineKey = ""
             var pending: MutableList<BufferPolicy.Baseline>? = null
             val voiceStageMs = if (BuildConfig.DEBUG) SystemClock.elapsedRealtime() else 0L
@@ -285,7 +286,6 @@ class AdrenoTtsService : TextToSpeechService() {
                     "chunkChars=${chunks.joinToString(",") { it.length.toString() }}")
             }
             val speechRate = KokoroRate.requested(request.speechRate / 100f)
-            val standalone = request.params.getBoolean("$packageName:standalone", true)
             val modelRate = KokoroRate.model(speechRate)
             val postTempo = speechRate / modelRate
 
@@ -326,7 +326,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 val scope = "${current.mode.id}:${current.profile.id}"
                 baselineKey = "$device:$scope:${voice.id}"
                 pauseRequest = pausePolicy.begin("${Build.FINGERPRINT}:$device:$scope", speechRate,
-                    saved.sample, enteredRealMs)
+                    saved.sample, timing, request.callerUid)
                 if (until > 0L) {
                     policy.selectDynamic(scope, voice.id, device?.let { "${Build.FINGERPRINT}:$it" }, speechRate, pitch)
                     warmup.transfer(baselineKey, policy)
@@ -334,9 +334,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     policy.select("$scope:${voice.id}:$speechRate:$pitch")
                 }
             }
-            // Run the setup fixture through the same audio path as in 1.0.7.
-            val pauseMode = pauseRequest?.mode ?: PausePolicy.Mode.FULL
-            if (debug != null) Log.i(TAG, "KOKORO_PAUSE id=${current.id} mode=$pauseMode setup=${current.deviceTest}")
+            val reading = pauseRequest
             for ((i, chunk) in chunks.withIndex()) {
                 chunkIndex++
                 if (current.cancelled.get()) return
@@ -357,19 +355,28 @@ class AdrenoTtsService : TextToSpeechService() {
                 var measuredGenerationMs = 0L
                 var firstPcmMs = 0L
                 var generationStartedMs = SystemClock.elapsedRealtime()
-                val pause = PassagePause(chunk, speechRate, standalone && i == chunks.lastIndex, pauseMode)
+                // Preserve the setup fixture's original audio path.
+                val pause = PassagePause(chunk, speechRate, current.deviceTest && i == chunks.lastIndex)
                 val deliver: (KokoroSession.PcmAudio) -> Unit = { result ->
                     val audioArrivedMs = SystemClock.elapsedRealtime()
                     if (BuildConfig.BUILD_TYPE == "preview" && measuredAudioMs == 0.0) {
                         firstPcmMs = audioArrivedMs - enteredRealMs
                     }
-                    measuredGenerationMs += audioArrivedMs - generationStartedMs
+                    val blockGenerationMs = audioArrivedMs - generationStartedMs
+                    measuredGenerationMs += blockGenerationMs
                     measuredAudioMs += result.samples.size * 1000.0 / result.sampleRate
                     if (result.sampleRate != SAMPLE_RATE) {
                         throw IllegalStateException("Unexpected Kokoro sample rate ${result.sampleRate}")
                     }
                     if (!current.cancelled.get()) {
-                        val pcm = pause.process(result.samples)
+                        val pcm = reading?.process(pause, result.samples, audioArrivedMs, blockGenerationMs, work, i)
+                            ?: pause.process(result.samples)
+                        if (debug != null && reading != null) {
+                            Log.i(TAG, "KOKORO_PAUSE id=${current.id} chunk=$chunkIndex source=${timing.source} " +
+                                "trim=${reading.trim} reserveMs=${reading.reserveMs?.toLong()} " +
+                                "projectedMs=${reading.projectedMs?.toLong()} scale=${reading.scale} learnedRtf=${reading.learnedRtf} generationMs=$blockGenerationMs " +
+                                "input=${result.samples.size} output=${pcm.size}")
+                        }
                         if (debug == null) {
                             streamPcm(pcm, callback) { current.cancelled.get() }
                         } else {
@@ -411,7 +418,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     }
                 }
                 if (!current.cancelled.get() && !current.retried && !current.deviceTest) {
-                    // Normalize the shortened PCM back to model duration for future predictions.
+                    // Train on raw model output. Never credit inserted silence as synthesis speed.
                     val modelMs = measuredAudioMs * postTempo
                     val applied = current.appliedEnergy
                     pauseRequest?.observe(applied, measuredAudioMs, measuredGenerationMs, timeoutMs)
@@ -499,7 +506,7 @@ class AdrenoTtsService : TextToSpeechService() {
             // A failed, retried or cancelled request discards all its staged samples.
             // A storage failure after delivery must never interrupt worker cleanup.
             pauseRequest?.let {
-                runCatching { it.finish(SystemClock.elapsedRealtime(), acceptedForTiming && state?.cancelled?.get() == false) }
+                runCatching { it.finish(acceptedForTiming && state?.cancelled?.get() == false) }
                     .onFailure { error -> Log.w(TAG, "Could not save pause timing", error) }
             }
             state?.let { session.finishRequest(it) }

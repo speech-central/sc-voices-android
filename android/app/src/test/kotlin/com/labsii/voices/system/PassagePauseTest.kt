@@ -39,12 +39,12 @@ class PassagePauseTest {
             silence(300) + speech + silence(110), a + b + c)
     }
 
-    @Test fun standalonePreservesTailEvenForComma() {
+    @Test fun setupPreservesTailEvenForComma() {
         assertArrayEquals(silence(50) + speech + silence(500),
             PassagePause("Bullet,", 1f, true).process(input))
     }
 
-    @Test fun chunkBoundariesMatchSeparateRequests() {
+    @Test fun setupPreservesOnlyTheFinalTail() {
         val chunks = listOf("Sentence.", "Clause,", "continued", "Bullet")
         val output = chunks.mapIndexed { i, text ->
             PassagePause(text, 1f, i == chunks.lastIndex).process(input)
@@ -59,28 +59,70 @@ class PassagePauseTest {
         assertArrayEquals(silence(20) + speech + silence(20), PassagePause("test", 6f, false).process(input))
     }
 
-    @Test fun limitedModeLeavesOrdinaryChunksAndStandaloneCommasUntouched() {
-        for (suffix in listOf("", ")", ";", ":", "—", "…", "!", "?", ".")) {
-            val p = PassagePause("Text$suffix", 1f, false, PausePolicy.Mode.COMMA_ONLY)
-            assertSame(input, p.process(input))
+    @Test fun preservationIncludesCommasAndLeadingSilence() {
+        for (suffix in listOf("", ")", ",", "，", "、", "،", ",)”   ", ";", ":", "—", "…", "!", "?", ".")) {
+            val p = PassagePause("Text$suffix", 1f, false)
+            assertSame(input, p.process(input) { false })
         }
-        assertSame(input, PassagePause("Bullet,", 1f, true, PausePolicy.Mode.COMMA_ONLY).process(input))
     }
 
-    @Test fun limitedModeTrimsOnlyExcessCommaTails() {
+    @Test fun changingDecisionRestoresOnlyRealInteriorSamples() {
+        val p = PassagePause("Text,", 1f, false)
+        val audio = p.process(input) { true } + p.process(input) { false } + p.process(input) { true }
+        assertArrayEquals(silence(50) + speech + silence(500) + input + silence(300) + speech + silence(110), audio)
+    }
+
+    @Test fun candidateExcludesOnlyExcessSilence() {
         for (suffix in listOf(",", "，", "、", "،", ",)”   ")) {
-            val p = PassagePause("Text$suffix", 1f, false, PausePolicy.Mode.COMMA_ONLY)
-            assertArrayEquals(suffix, silence(300) + speech + silence(110), p.process(input))
+            val p = PassagePause("Text$suffix", 1f, false)
+            val out = p.process(input) { samples ->
+                assertEquals((50 + 100 + 110) * 24, samples)
+                true
+            }
+            assertArrayEquals(silence(50) + speech + silence(110), out)
         }
-        val fast = PassagePause("Text,", 2f, false, PausePolicy.Mode.COMMA_ONLY)
-        assertArrayEquals(silence(300) + speech + silence(55), fast.process(input))
-        val short = speech + silence(20)
-        assertSame(short, PassagePause("Text,", 1f, false, PausePolicy.Mode.COMMA_ONLY).process(short))
     }
 
-    @Test fun limitedModePreservesJoinsBetweenNativeBlocks() {
-        val p = PassagePause("Text,", 1f, false, PausePolicy.Mode.COMMA_ONLY)
-        val audio = p.process(input) + p.process(input) + p.process(input)
-        assertArrayEquals(input + input + silence(300) + speech + silence(110), audio)
+    @Test fun internalGapsScaleIndependentlyAndPreserveOriginalSamples() {
+        val a = silence(140) + speech + silence(100) + speech + silence(200) + speech + silence(290)
+        for ((scale, gap) in listOf(1f to 100, 1.1f to 110, 1.2f to 120, 1.3f to 130, 2f to 130)) {
+            val expected = silence(140) + speech + silence(gap) + speech + silence(2 * gap) + speech + silence(290)
+            assertArrayEquals(expected, PassagePause.extendInternal(a, scale))
+        }
+    }
+
+    @Test fun fiftyMillisecondGapIsEligible() {
+        assertArrayEquals(speech + silence(65) + speech,
+            PassagePause.extendInternal(speech + silence(50) + speech, 1.3f))
+    }
+
+    @Test fun ignoresShortGapsEdgesAndUnconfirmedSpeech() {
+        for (a in listOf(input, silence(700), speech, ShortArray(0), speech + silence(45) + speech,
+            speech + silence(500) + speech.copyOf(120), speech.copyOf(120) + silence(500) + speech,
+            speech + silence(45) + speech.copyOf(120) + silence(45) + speech)) {
+            assertSame(a, PassagePause.extendInternal(a, 1.3f))
+        }
+    }
+
+    @Test fun quietBreathsAndSpikesInterruptTheGap() {
+        for (middle in listOf(ShortArray(120) { 45 }, ShortArray(120).also { it[30] = -300 })) {
+            val a = speech + silence(85) + middle + silence(85) + speech
+            assertSame(a, PassagePause.extendInternal(a, 1.3f))
+        }
+    }
+
+    @Test fun expansionInsertsOnlyInsideQuietRunAndLeavesAllInputIntact() {
+        val quiet = ShortArray(2400) { 15 }
+        val a = speech + quiet + speech
+        val out = PassagePause.extendInternal(a, 1.3f)
+        assertEquals(a.size + 720, out.size)
+        val cut = speech.size + quiet.size / 2
+        assertArrayEquals(a, out.copyOfRange(0, cut) + out.copyOfRange(cut + 720, out.size))
+        assertEquals(15, out[cut].toInt())
+        assertEquals(0, out[cut + 360].toInt())
+        assertEquals(15, out[cut + 719].toInt())
+        for (bad in listOf(0.8f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertSame(a, PassagePause.extendInternal(a, bad))
+        }
     }
 }

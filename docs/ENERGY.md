@@ -2,7 +2,7 @@
 
 ## Contract for Speech Central
 
-The only optional input is an Android Bundle **Long** containing the absolute time in milliseconds at which contiguous, playable audio will run out. Use `SystemClock.elapsedRealtime()`. This clock includes time asleep. Make a new bundle for each request. Use the package of the selected engine.
+Power selection accepts an optional Android Bundle **Long** containing the absolute time in milliseconds at which contiguous, playable audio will run out. Use `SystemClock.elapsedRealtime()`. This clock includes time asleep. Make a new bundle for each request. Use the package of the selected engine.
 
 | Engine | Bundle key |
 | --- | --- |
@@ -23,6 +23,8 @@ tts.synthesizeToFile(text, params, outputFile, utteranceId)
 Send one request at a time. Exclude the pending file, downloads, gaps in the queue and future unrendered text. Apply any playback speed adjustment outside Kokoro once. If the audio already reflects a synthesis rate, use its resulting duration. The timestamp includes no extra padding. SC Kokoro owns the safety allowance and accounts for queue delay, preparation and prior chunks. Omit the key when foregrounded or when an immediate response is needed. Missing, nonpositive, expired, incorrectly typed or implausibly distant values cannot request LOW. The 24-hour upper bound catches wall-clock timestamps. The earlier preview's integer mode key has no effect.
 
 On a seek, stop, or change of playback rate that invalidates the timestamp, cancel affected work and submit a fresh request if needed. There is no deadline update channel for an outstanding request. A complete file is needed by the deadline. The engine never stops speech just because the deadline has elapsed.
+
+The same timestamp guides [adaptive pauses](../README.md#adaptive-pauses) even while the display is on. An elapsed deadline indicates an empty buffer. Either value of `<enginePackage>:standalone` without a deadline starts an opening buffer estimate. That key alone never enables LOW. Added silence counts toward playable duration after delivery. The engine always learns GPU cost from the original audio.
 
 ## How the engine chooses
 

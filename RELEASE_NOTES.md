@@ -1,3 +1,9 @@
+# SC Kokoro 1.0.11 (120)
+
+- Use the playback deadline for adaptive pauses even when the client omits `standalone`. With either Boolean value and no deadline, estimate the opening reserve from audio duration and generation speed. With neither signal, trim eligible pauses.
+- Forecast buffer changes over 30 seconds and extend internal pauses of at least 50 ms by up to 30%, including on slower devices. Ease protection one step per three comfortable requests. Keep both edges intact whenever scaling is active. Raw generation measurements, setup and power selection stay independent of added playback time.
+- See [device checks](TEST_FIRST.md#adaptive-pause-checks) and [the experimental build guide](docs/EXPERIMENTS.md).
+
 # SC Kokoro 1.0.10 (119) · Tablet test build
 
 - Coordinate native worker launches across TTS service instances. A replacement waits for the previous launch to resolve and its worker to exit, including during preloading and recovery.

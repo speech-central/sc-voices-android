@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.10** uses Android version code **119** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.11** uses Android version code **120** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -118,6 +118,10 @@ Native startup has a separate 30-second deadline, including process creation.
 For developer troubleshooting, see [startup and British-voice testing](docs/STARTUP_TESTING.md)
 and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
 
+## Experiments and benchmarks
+
+See [Experimental builds and benchmarking](docs/EXPERIMENTS.md) for TTSBenchmark voice IDs, the optimized preview workflow, a JSON comparison tool and the first Heart silence scaling results.
+
 ## Build
 
 Requirements:
@@ -157,7 +161,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.10**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.11**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -269,23 +273,44 @@ present themselves as official Labsii Ltd. or Speech Central products. See
 the exact scope. Third-party names and marks remain the property of their
 respective owners.
 
-## Continuous reading and standalone items
+## Adaptive pauses
 
-The optional Android Boolean parameter `<enginePackage>:standalone` defaults to true. For a heading, a bullet or a complete passage, leave it unset or send true to preserve the last chunk’s natural trailing audio. To continue across requests, use the selected engine’s actual package name, including the preview suffix when applicable.
+Use the selected engine package, including any preview or debug suffix. The Android Bundle keys are `<enginePackage>:standalone` (Boolean) and [`<enginePackage>:buffer-until-ms`](docs/ENERGY.md) (Long).
 
-```kotlin
-params.putBoolean("$enginePackage:standalone", false)
-```
+| Client inputs | Pause decision |
+| --- | --- |
+| Neither key | Trim excess silence at eligible edges, independent of device speed. |
+| `standalone` present without a deadline | Start with zero playback buffer and estimate the opening reserve. Both Boolean values behave identically. |
+| Deadline, with or without `standalone` | Estimate time left before the client's existing buffer runs out, allowing for the remaining text chunks. |
 
-The engine chooses a pause policy when reading starts and keeps it across consecutive requests. Changing the voice, pitch, reading rate or power mode leaves the current decision in place. A service restart, a change of synthesis backend or two minutes of inactivity starts a new session.
+For an opening request, measure how much audio would remain after the proposed cuts. Subtract the larger of the measured generation time and the estimated cost of another such block using prior speed measurements. Count unplayed audio already emitted in this request, including any extended pauses. Each new request starts from its own timing information.
 
-| Synthesis speed | Leading silence | Trailing silence at a continuation |
-| --- | --- | --- |
-| Below 1.25× real time | Preserved | Only shorten excess silence after a comma |
-| At least 1.25× real time | Keep up to 50 ms | Keep up to 70 ms for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons |
+For an explicit deadline, account for time already spent in the queue, setup and synthesis. The engine estimates outstanding work at 15 text units per second at 1×, using expanded digits, a minimum of 16 units per chunk, the slower of live and learned RTF and a 200 ms allowance per outstanding chunk. Audio in an incomplete file never extends the client's supplied deadline. An elapsed positive timestamp means no reserve. Nonpositive, mistyped or implausible values more than 24 hours ahead count as missing.
 
-These limits apply at 1× playback. They scale inversely with the requested reading rate, with a 20 ms minimum per side. A continuation is an internal text split or a final chunk marked `standalone=false`. Both policies preserve sentence endings, standalone tails and joins between native audio blocks. The engine detects quiet frames in 5 ms steps and never pads a short pause.
+### Adaptive decision table
 
-Setup supplies the initial estimate. If no estimate is available, the engine uses full trimming until it learns from reading. Once at least three qualifying chunks are available, the median of the last five takes precedence in either direction at the next session. The engine remembers measurements across app updates for the same device, driver, backend and reading rate rounded to the nearest 0.1×. History expires after 30 days without a fresh measurement.
+At the first PCM block of each text chunk, estimate the client's reserve after remaining work. For a supplied deadline, project another 30 seconds of wall time using raw generation speed (audio duration / generation time). Projected seconds equal current reserve in seconds plus 30 × (speed − 1). For example, 5 seconds at 0.95× projects to 3.5 seconds and calls for 1.2× internal pauses.
 
-Each measurement divides the untrimmed audio duration at the requested rate by generation time, excluding Android audio delivery. Only successful HIGH chunks with at least 1.2 seconds of audio qualify. Setup, retries, cancellations and failed requests do not train the policy. The app stores numeric speed samples locally without keeping text or audio.
+| Projected reserve | Target internal scale | Trim eligible edges |
+| --- | ---: | --- |
+| More than 15 s | 1.0× | Yes |
+| 10 through 15 s | 1.0× | No |
+| 5 to under 10 s | 1.1× | No |
+| 2 to under 5 s | 1.2× | No |
+| Under 2 s | 1.3× | No |
+
+Below one second of immediate cover, always preserve edges even when the forecast is comfortable. There is no lower speed cutoff. Blocks shorter than 1.2 seconds prefer the learned speed, otherwise the current measurement takes priority. With unknown speed the timed path assumes zero change in reserve.
+
+For an opening request, start at 1.3× below 1.1× generation speed, 1.2× from 1.1×, 1.1× from 1.25× and normal trimming from 1.5×. A long opening can need less protection. Use the less protective of the speed recommendation and the table applied to opening cover, keeping the one-second edge safeguard. Unknown speed starts with preserved edges.
+
+Increase protection immediately. For the same caller, backend and rate group, ease by one row on the third consecutive comfortable request. Count each completed request once, even with several chunks. Failed, cancelled or retried requests do not commit recovery. A new opening starts fresh. Ordinary clients with neither timing signal bypass this policy. Setup and power scheduling remain unchanged.
+
+### Internal pauses and edges
+
+The PCM pass targets quiet runs of at least 50 ms, including gaps at commas, with at least 10 ms of activity on both sides within a single block. It looks at 5 ms frames, with absolute peak at most 256 and RMS at most 32 in signed 16-bit audio. The engine extends the middle of the gap and ramps only the inserted samples. It leaves speech samples intact, never extends leading or trailing silence and never waits for another block to detect a gap. For example, a detected 200 ms internal pause can become 260 ms at the maximum setting. A block with no eligible gap gains no time.
+
+When trimming at 1× speech rate, keep up to 50 ms at the start and up to 70 ms at the end for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons. Limits scale inversely with speech rate, with a minimum limit of 20 ms per side. Preserve sentence-ending tails and joins between native blocks. Never pad a short edge.
+
+Setup supplies the initial speed estimate. Once at least three qualifying samples exist, the next adaptive request uses the median of up to five recent measurements for the same device, driver, backend and reading rate rounded to the nearest 0.1×. History expires after 30 days without a fresh measurement.
+
+Only successful HIGH chunks with at least 1.2 seconds of raw audio qualify. Measurements use audio at the requested rate before any expansion or trimming and exclude Android delivery time. Setup, retries, cancellations and failed requests do not train the policy. The app stores numeric speed samples locally without keeping text or audio.
