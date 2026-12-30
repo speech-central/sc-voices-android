@@ -14,7 +14,7 @@ public final class PolicyReplay {
         for (boolean wake : new boolean[] {false,true}) {
             Scenario scenario = new Scenario(wake);
             BufferPolicy policy = new BufferPolicy();
-            policy.select("heart");
+            policy.select("heart", null);
             long clock = 200_000;
             int usedLow = 0, recovered = 0;
             while (scenario.index < scenario.count()) {

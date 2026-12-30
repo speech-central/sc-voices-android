@@ -45,6 +45,10 @@ The starting reserve is one second plus a wake allowance of 12% of predicted gen
 
 Short chunks use a minimum estimate of 16 units and remain eligible for LOW. Unusually large inputs and commands estimated above 30 seconds at LOW use the fallback. This limit applies to a prediction, so actual latency can exceed it. A device can use LOW temporarily even when it cannot sustain playback in LOW. As the buffer shrinks, the next command returns to the faster path. The existing synthesis watchdog remains separate and keeps a history for each applied mode.
 
+### Protecting narration during LOW
+
+When HIGH can sustain at least 1.08× reference speed, the scheduler checks that LOW would leave enough time to avoid a change in pause cadence. It reserves at least two seconds after predicted work. For HIGH speeds below 1.5× it also allows enough reserve to project over 15 seconds at HIGH across the next 30 seconds. The ordinary safety margin still applies if larger. A decision marked `cadence` returns to HIGH or the thermal NORMAL fallback. Slower devices retain the existing LOW eligibility checks. A deliberate LOW sample never trains the HIGH reference speed. The current deadline and estimated remaining work can still override compression.
+
 ## GPU support
 
 The v3 worker advertises `energy=2`. SAY and SAYV keep their original frames. SAYE and SAYVE carry the internal hint after pitch. Their terminal frame includes the applied code (0, 1 or 2). The worker applies the hint on its existing OpenCL context and restores HIGH on completion, cancellation and error. A failed restoration must succeed before another synthesis or the worker is discarded. A missing Qualcomm extension, unavailable setter, older worker or rejected hint keeps the original behavior. A successful setter does not prove the GPU ran at a particular clock.

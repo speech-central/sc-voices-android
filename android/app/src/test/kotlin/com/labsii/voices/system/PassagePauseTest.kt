@@ -125,4 +125,59 @@ class PassagePauseTest {
             assertSame(a, PassagePause.extendInternal(a, bad))
         }
     }
+
+    private fun PassagePause.compress(a: ShortArray) =
+        render(a) { PassagePause.Edges.COMPRESS }
+
+    @Test fun compressionUsesLongInternalGapsAndSentenceTailsOnly() {
+        val a = silence(350) + speech + silence(199) + speech + silence(200) +
+            speech + silence(300) + speech + silence(500)
+        val middle = speech + silence(199) + speech + silence(170) + speech + silence(255) + speech
+        val sentence = PassagePause("Read.", 1f, false)
+        assertArrayEquals(silence(50) + middle + silence(425), sentence.compress(a))
+        assertEquals((a.size - 300 * 24).toLong(), sentence.referenceSamples)
+        assertArrayEquals(silence(50) + middle + silence(110), PassagePause("Read,", 1f, false).compress(a))
+        assertArrayEquals(silence(50) + middle + silence(70), PassagePause("Read", 1f, false).compress(a))
+    }
+
+    @Test fun compressionRestoresEveryProvisionalTailAcrossNativeBlocks() {
+        val p = PassagePause("Read.", 1f, false)
+        val actual = p.compress(input) + p.compress(input) + p.compress(input)
+        assertArrayEquals(silence(50) + speech + silence(500) + input +
+            silence(300) + speech + silence(425), actual)
+        assertEquals((3 * input.size - 250 * 24).toLong(), p.referenceSamples)
+    }
+
+    @Test fun preservationAndCompressionShareTheSameReferenceAcrossBlocks() {
+        for (mode in PassagePause.Edges.entries) {
+            val p = PassagePause("Read,", 1f, false)
+            val control = PassagePause("Read,", 1f, false)
+            val a = input + speech + silence(500)
+            val ordinary = control.process(a) + control.process(a)
+            repeat(2) { p.render(a) { mode } }
+            assertEquals(ordinary.size.toLong(), p.referenceSamples)
+        }
+    }
+
+    @Test fun compressionDoesNotRemoveQuietVoicesShortRunsOrUnconfirmedEdges() {
+        val interrupted = silence(170) + shortArrayOf(328) + silence(170)
+        val lowSpeech = ShortArray(24 * 300) { 70 }
+        val breath = silence(140) + ShortArray(24 * 20) { 60 } + silence(140)
+        for (a in listOf(speech + breath + speech, speech + interrupted + speech, speech + lowSpeech + speech, speech + lowSpeech,
+            speech + silence(199), silence(600), speech, ShortArray(0))) {
+            assertArrayEquals(a, PassagePause("Read.", 1f, false).compress(a))
+        }
+        val p = PassagePause("Read.", 1f, false)
+        p.compress(speech)
+        assertArrayEquals(silence(300) + speech, p.compress(silence(300) + speech))
+    }
+
+    @Test fun compressedTailAtArbitrarySampleAlignmentNeverChangesAJoin() {
+        val first = speech + ShortArray(5881) { if (it % 11 == 0) 0 else 15 }
+        val p = PassagePause("Read.", 1f, false)
+        val out = p.compress(first)
+        assertTrue(out.size in (first.size - 900)..(first.size - 860))
+        assertEquals(0, out.last().toInt())
+        assertArrayEquals(first + speech, out + p.compress(speech))
+    }
 }

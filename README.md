@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.11** uses Android version code **120** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.12** uses Android version code **121** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -161,7 +161,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.11**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.12**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -275,42 +275,54 @@ respective owners.
 
 ## Adaptive pauses
 
+SC Kokoro chooses pause timing per text chunk. The requested speech rate and pitch remain unchanged. A scale of 0.85× shortens eligible silences by about 15%. A scale of 1.3× extends eligible internal silences by 30%. Both refer to the duration of the pause itself.
+
 Use the selected engine package, including any preview or debug suffix. The Android Bundle keys are `<enginePackage>:standalone` (Boolean) and [`<enginePackage>:buffer-until-ms`](docs/ENERGY.md) (Long).
 
 | Client inputs | Pause decision |
 | --- | --- |
-| Neither key | Trim excess silence at eligible edges, independent of device speed. |
-| `standalone` present without a deadline | Start with zero playback buffer and estimate the opening reserve. Both Boolean values behave identically. |
-| Deadline, with or without `standalone` | Estimate time left before the client's existing buffer runs out, allowing for the remaining text chunks. |
+| Neither key | Trim eligible edges. Allow 0.85× when speed permits. Never extend pauses. |
+| Either Boolean value without a deadline | Start with zero playback buffer. Estimate opening cover using the audio already emitted in this request. |
+| Deadline, with or without the Boolean | Account for elapsed time and estimated remaining work before projecting the reserve. |
 
-For an opening request, measure how much audio would remain after the proposed cuts. Subtract the larger of the measured generation time and the estimated cost of another such block using prior speed measurements. Count unplayed audio already emitted in this request, including any extended pauses. Each new request starts from its own timing information.
+### Timing measurements
 
-For an explicit deadline, account for time already spent in the queue, setup and synthesis. The engine estimates outstanding work at 15 text units per second at 1×, using expanded digits, a minimum of 16 units per chunk, the slower of live and learned RTF and a 200 ms allowance per outstanding chunk. Audio in an incomplete file never extends the client's supplied deadline. An elapsed positive timestamp means no reserve. Nonpositive, mistyped or implausible values more than 24 hours ahead count as missing.
+The **reference speed** is the number of seconds of ordinarily trimmed audio generated per second of synthesis. Reference audio includes the usual leading trim and continuation limits, with silence at 1.0×. Every path counts those samples independently of the delivered output. This prevents added silence from making a slow device appear faster.
+
+- The raw measurement covers all PCM at the requested speech rate, before trimming. It helps estimate remaining synthesis work. GPU scheduling and the watchdog retain their separate model timing measurements.
+- The reference measurement determines the speed tier. At the first PCM of each text chunk the engine compares the current reference speed to its learned median and uses the slower value. Short headings below 1.2 s of reference audio prefer prior estimates. When HIGH history is available it supplies the capability estimate during deliberate LOW operation.
+- Only delivered samples count toward the opening playback buffer, including any restored suffix from an earlier block. A pending file never extends the supplied deadline.
+
+The engine uses separate rolling medians for raw and reference speed. Each requires at least three qualifying HIGH chunks and retains at most five, grouped by device, driver, backend and speech rate rounded to 0.1×. A setup estimate adjusted for the requested rate supplies the initial fallback. A reference history, a setup estimate of at least 3× or a current full-length measurement is needed to enable compression. Unknown speed retains normal trimming for ordinary clients. Successful HIGH chunks need at least 1.2 s of raw audio. Measurements exclude Android delivery time. Setup, retries, cancellation and failed requests do not train the policy. Locally stored numeric history expires after 30 days without a fresh measurement. No text or audio is stored.
 
 ### Adaptive decision table
 
-At the first PCM block of each text chunk, estimate the client's reserve after remaining work. For a supplied deadline, project another 30 seconds of wall time using raw generation speed (audio duration / generation time). Projected seconds equal current reserve in seconds plus 30 × (speed − 1). For example, 5 seconds at 0.95× projects to 3.5 seconds and calls for 1.2× internal pauses.
+Compression starts at a reference speed of 1.08×. A reader already using compression can retain it down to 1.05× if the reserve permits. These thresholds are provisional.
 
-| Projected reserve | Target internal scale | Trim eligible edges |
-| --- | ---: | --- |
-| More than 15 s | 1.0× | Yes |
-| 10 through 15 s | 1.0× | No |
-| 5 to under 10 s | 1.1× | No |
-| 2 to under 5 s | 1.2× | No |
-| Under 2 s | 1.3× | No |
+For opening requests, take unplayed audio already emitted, add the current reference duration and subtract the larger of actual synthesis time and estimated cost at the prior reference speed. Use this cover directly.
 
-Below one second of immediate cover, always preserve edges even when the forecast is comfortable. There is no lower speed cutoff. Blocks shorter than 1.2 seconds prefer the learned speed, otherwise the current measurement takes priority. With unknown speed the timed path assumes zero change in reserve.
+For deadline requests, subtract time already spent and estimated remaining work. The estimate uses 15 text units per second at 1×, expanded digits, a minimum of 16 units per chunk, the slower of live and learned raw speed and a 200 ms allowance per outstanding chunk. Project 30 seconds ahead by adding 30 × (reference speed − 1) seconds to the remaining budget. For example, 5 s at 0.95× projects to 3.5 s. Unknown speed adds zero. Elapsed deadlines indicate an empty buffer. Nonpositive timestamps, invalid types or values more than 24 hours ahead count as missing.
 
-For an opening request, start at 1.3× below 1.1× generation speed, 1.2× from 1.1×, 1.1× from 1.25× and normal trimming from 1.5×. A long opening can need less protection. Use the less protective of the speed recommendation and the table applied to opening cover, keeping the one-second edge safeguard. Unknown speed starts with preserved edges.
+The table gives the target before recovery. **Trim** means ordinary edge cuts at 1.0×. **Keep** means preserve both edges at 1.0×. **Shorten** means trim and use 0.85× when eligible, otherwise trim. All expansion levels preserve both edges.
 
-Increase protection immediately. For the same caller, backend and rate group, ease by one row on the third consecutive comfortable request. Count each completed request once, even with several chunks. Failed, cancelled or retried requests do not commit recovery. A new opening starts fresh. Ordinary clients with neither timing signal bypass this policy. Setup and power scheduling remain unchanged.
+| Opening cover or projected reserve | ≥3× | 2–<3× | 1.5–<2× | 1.2–<1.5× | 1.08–<1.2× | <1.08× |
+| --- | --- | --- | --- | --- | --- | --- |
+| Over 15 s | Shorten | Shorten | Shorten | Shorten | Shorten | Trim¹ |
+| 10–15 s | Shorten | Shorten | Shorten | Keep | Keep | Keep |
+| 5–<10 s | Shorten | Shorten | Shorten | 1.1× | 1.1× | 1.1× |
+| 2–<5 s | Shorten | Shorten | Keep | 1.1× | 1.2× | 1.2× |
+| Under 2 s | Shorten | Trim | Keep | 1.1× | 1.2× | 1.3× |
+
+¹ The 1.05× retention rule applies here. An opening without a speed estimate preserves both edges when cover is at most 15 s.
+
+A deadline with less than one second of immediate budget preserves edges below 2×. If the remaining budget is already exhausted, even after accounting for outstanding work, protect edges on any hardware and allow the full expansion range according to the projected reserve. Starting from rest without a deadline does not trigger that override.
+
+Increase protection immediately. For the same caller, backend and rate group with deadlines, ease by one step on the third consecutive comfortable request, subject to the current speed cap. Count a completed request only once, even with multiple chunks. Failed, cancelled or retried requests never advance recovery. An opening starts a new reserve estimate.
 
 ### Internal pauses and edges
 
-The PCM pass targets quiet runs of at least 50 ms, including gaps at commas, with at least 10 ms of activity on both sides within a single block. It looks at 5 ms frames, with absolute peak at most 256 and RMS at most 32 in signed 16-bit audio. The engine extends the middle of the gap and ramps only the inserted samples. It leaves speech samples intact, never extends leading or trailing silence and never waits for another block to detect a gap. For example, a detected 200 ms internal pause can become 260 ms at the maximum setting. A block with no eligible gap gains no time.
+At speech rate 1×, trimming keeps up to 50 ms at the start and up to 70 ms at the end for plain continuations, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons. Limits scale inversely with speech rate with a minimum of 20 ms per side. Ordinary trimming preserves sentence-ending tails. A short edge is never padded.
 
-When trimming at 1× speech rate, keep up to 50 ms at the start and up to 70 ms at the end for plain text, 90 ms for closing brackets, 110 ms for commas, 170 ms for dashes, 210 ms for colons and 230 ms for semicolons. Limits scale inversely with speech rate, with a minimum limit of 20 ms per side. Preserve sentence-ending tails and joins between native blocks. Never pad a short edge.
+For compression, identify continuous near-zero runs of at least 200 ms with absolute amplitude at most 327 in signed 16-bit PCM. Check the entire region being removed with the stricter 5 ms silence detector (peak at most 256 and RMS at most 32). Remove about 15% from the middle of an eligible internal run with a 2 ms blend. A long sentence-ending tail may also be shortened near a zero sample. Restore its held suffix verbatim if another native block follows. Leave block heads, short gaps and continuation tail limits alone. A single decision applies throughout the text chunk.
 
-Setup supplies the initial speed estimate. Once at least three qualifying samples exist, the next adaptive request uses the median of up to five recent measurements for the same device, driver, backend and reading rate rounded to the nearest 0.1×. History expires after 30 days without a fresh measurement.
-
-Only successful HIGH chunks with at least 1.2 seconds of raw audio qualify. Measurements use audio at the requested rate before any expansion or trimming and exclude Android delivery time. Setup, retries, cancellations and failed requests do not train the policy. The app stores numeric speed samples locally without keeping text or audio.
+For expansion, use the stricter detector for gaps of at least 50 ms with 10 ms of activity on both sides in one block. Extend the middle of each qualifying gap, ramping only inserted samples. A 200 ms internal gap can become 260 ms. Edges never receive extra silence. With no qualifying gap, expansion adds no time.

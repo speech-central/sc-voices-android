@@ -342,7 +342,8 @@ class AdrenoTtsService : TextToSpeechService() {
                 // A wake or unlocking can revoke LOW between sentences.
                 val power = readingPower.snapshot(until > 0)
                 val now = SystemClock.elapsedRealtime()
-                val decision = policy.decide(power, until, now, work, i, current.deviceTest || current.retried)
+                val decision = policy.decide(power, until, now, work, i, current.deviceTest || current.retried,
+                    lowReserveMs = reading?.lowReserveMs() ?: 0L)
                 current.energy = decision.mode
                 val synthesisWatchdog = watchdogs.getValue(decision.mode)
                 if (debug != null) Log.i(TAG, "KOKORO_CHUNK event=begin id=${current.id} " +
@@ -369,13 +370,14 @@ class AdrenoTtsService : TextToSpeechService() {
                         throw IllegalStateException("Unexpected Kokoro sample rate ${result.sampleRate}")
                     }
                     if (!current.cancelled.get()) {
-                        val pcm = reading?.process(pause, result.samples, audioArrivedMs, blockGenerationMs, work, i)
+                        val pcm = reading?.process(pause, result.samples, audioArrivedMs, blockGenerationMs, work, i, decision.mode)
                             ?: pause.process(result.samples)
                         if (debug != null && reading != null) {
                             Log.i(TAG, "KOKORO_PAUSE id=${current.id} chunk=$chunkIndex source=${timing.source} " +
                                 "trim=${reading.trim} reserveMs=${reading.reserveMs?.toLong()} " +
                                 "projectedMs=${reading.projectedMs?.toLong()} scale=${reading.scale} learnedRtf=${reading.learnedRtf} generationMs=$blockGenerationMs " +
-                                "input=${result.samples.size} output=${pcm.size}")
+                                "referenceSpeed=${reading.referenceSpeed} referenceTotal=${pause.referenceSamples} " +
+                                "mode=${decision.mode} input=${result.samples.size} output=${pcm.size}")
                         }
                         if (debug == null) {
                             streamPcm(pcm, callback) { current.cancelled.get() }
@@ -421,7 +423,8 @@ class AdrenoTtsService : TextToSpeechService() {
                     // Train on raw model output. Never credit inserted silence as synthesis speed.
                     val modelMs = measuredAudioMs * postTempo
                     val applied = current.appliedEnergy
-                    pauseRequest?.observe(applied, measuredAudioMs, measuredGenerationMs, timeoutMs)
+                    pauseRequest?.observe(applied, measuredAudioMs, measuredGenerationMs, timeoutMs,
+                        referenceMs = pause.referenceSamples * 1000.0 / SAMPLE_RATE)
                     val clean = applied != EnergyPreference.LOW || readingPower.snapshot(false).eligible
                     val missed = until > 0 && SystemClock.elapsedRealtime() >= until
                     if (clean) watchdogs.getValue(applied).record(measuredGenerationMs, modelMs, timeoutMs)
@@ -436,7 +439,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 if (BuildConfig.BUILD_TYPE == "preview" && !current.deviceTest && !current.cancelled.get()) {
                     PreviewReport.send(request.params, packageName, chunkIndex, chunkCount, power, decision,
                         current.appliedEnergy, if (until > 0) until - now else 0L, measuredGenerationMs,
-                        measuredAudioMs.toLong(), firstPcmMs, current.retried)
+                        measuredAudioMs.toLong(), firstPcmMs, current.retried, reading)
                 }
                 if (current.cancelled.get()) {
                     if (BuildConfig.DEBUG) Log.i(TAG, "Cancelled native utterance drained; preserving warm session")

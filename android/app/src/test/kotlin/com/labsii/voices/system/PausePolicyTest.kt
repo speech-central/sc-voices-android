@@ -51,8 +51,8 @@ class PausePolicyTest {
         assertEquals(0L, timing.powerUntilMs)
         for (flag in listOf(false, true)) {
             assertArrayEquals(trimmed(5000), request(flag).render(5000, 1000))
-            assertArrayEquals(original(200), request(flag).render(200, 40))
-            assertArrayEquals(original(5000), request(flag, setup = slow).render(5000, 1000))
+            assertArrayEquals(trimmed(200), request(flag).render(200, 40))
+            assertArrayEquals(original(5000), request(flag, setup = slow).render(5000, 4700))
             assertArrayEquals(original(5000), request(flag).render(5000, 4800))
             val r = request(flag, setup = null)
             assertArrayEquals(passage(260), r.process(PassagePause("Wait,", 1f, false), passage(), entered + 2000, 2000, one, 0))
@@ -60,8 +60,14 @@ class PausePolicyTest {
     }
 
     @Test fun openingUsesPlayableLengthAfterCandidateCuts() {
-        assertArrayEquals(trimmed(1040), request(setup = null).render(1040, 200))
-        assertArrayEquals(original(1039), request(setup = null).render(1039, 200))
+        // At 2x the threshold is 2 s of opening cover after ordinary cuts.
+        val at = request(setup = null)
+        assertArrayEquals(trimmed(3840), at.render(3840, 2000))
+        assertEquals(.85f, at.scale)
+        val below = request(setup = null)
+        assertArrayEquals(trimmed(3838), below.render(3838, 1999))
+        assertEquals(1f, below.scale)
+        assertEquals(1999.0, below.reserveMs!!, .001)
         assertArrayEquals(original(200), request(setup = null).render(200, 0))
     }
 
@@ -72,7 +78,8 @@ class PausePolicyTest {
             assertEquals(DEADLINE, t.source)
             assertEquals(until, t.powerUntilMs)
             assertArrayEquals(trimmed(200), request(flag, entered + 22000, slow).render(200, 200, entered + 200))
-            assertArrayEquals(original(5000), request(flag, until).render(5000, 1000, until - 999))
+            assertArrayEquals(trimmed(5000), request(flag, until).render(5000, 1000, until - 999))
+            assertArrayEquals(original(5000), request(flag, until).render(5000, 4800, until - 999))
             assertArrayEquals(original(5000), request(flag, until).render(5000, 1000, until + 1))
             assertArrayEquals(original(5000), request(flag, entered).render(5000, 1000))
         }
@@ -97,7 +104,8 @@ class PausePolicyTest {
                 5000 to 220, 4999 to 240, 2000 to 240, 1999 to 260, 0 to 260, -400 to 260)) {
                 val now = entered + 2000
                 val r = request(flag, now + remaining)
-                val output = r.process(PassagePause("Wait,", 1f, false), passage(), now, 2000, one, 0)
+                // One second of trimmed audio per wall second.
+                val output = r.process(PassagePause("Wait,", 1f, false), passage(), now, 1360, one, 0)
                 assertEquals(gap / 200f, r.scale)
                 assertEquals(remaining > 15000, r.trim)
                 assertArrayEquals(if (r.trim) cut else passage(gap), output)
@@ -107,7 +115,7 @@ class PausePolicyTest {
 
     @Test fun slowSynthesisProjectsLossAndHasNoCutoff() {
         val r = request(null, entered + 7500)
-        r.process(PassagePause("Wait,", 1f, false), passage(), entered + 2500, 2500, one, 0)
+        r.process(PassagePause("Wait,", 1f, false), speech(2000), entered + 2500, 2500, one, 0)
         assertEquals(-1000.0, r.projectedMs!!, 0.01)
         assertEquals(1.3f, r.scale)
         assertArrayEquals(original(1200), request(null, entered).render(1200, 2000))
@@ -134,7 +142,7 @@ class PausePolicyTest {
 
     @Test fun fiveSecondsAtPointNineFiveProjectsThreeAndAHalfSeconds() {
         val r = request(null, entered + 7000)
-        r.process(PassagePause("Wait,", 1f, false), passage(100), entered + 2000, 2000, one, 0)
+        r.process(PassagePause("Wait,", 1f, false), speech(1900), entered + 2000, 2000, one, 0)
         assertEquals(3500.0, r.projectedMs!!, 0.01)
         assertEquals(1.2f, r.scale)
     }
@@ -157,7 +165,7 @@ class PausePolicyTest {
     }
 
     @Test fun openingTiersUseSpeedAndLength() {
-        for ((cost, scale) in listOf(1000L to 1f, 1500L to 1.1f, 1700L to 1.2f, 2200L to 1.3f)) {
+        for ((cost, scale) in listOf(400L to .85f, 600L to 1f, 900L to 1f, 1000L to 1.1f, 1200L to 1.2f, 1360L to 1.3f)) {
             val r = request(true)
             r.process(PassagePause("Wait,", 1f, false), passage(), entered + cost, cost, one, 0)
             assertEquals(scale, r.scale)
@@ -169,7 +177,7 @@ class PausePolicyTest {
         for (setup in listOf(slow, fast)) {
             val r = request(false, setup = setup)
             val out = r.process(PassagePause("Wait,", 1f, false), short, entered + 100, 100, one, 0)
-            assertEquals(if (setup == slow) short.size + 30 * 24 else short.size, out.size)
+            assertEquals(if (setup == slow) short.size + 30 * 24 else short.size - 50 * 24, out.size)
         }
     }
 
@@ -182,7 +190,7 @@ class PausePolicyTest {
     }
 
     @Test fun multiChunkFileReservesRemainingWorkWithoutExtendingDeadline() {
-        val r = request(null, entered + 1500)
+        val r = request(null, entered + 1500, setup = slow)
         assertArrayEquals(original(200), r.render(200, 100, entered + 100, two, 0))
         assertArrayEquals(original(200), r.render(200, 100, entered + 600, two, 1))
         assertArrayEquals(trimmed(200), request(null, entered + 5000).render(200, 100, entered + 100, two, 0))
@@ -192,8 +200,8 @@ class PausePolicyTest {
         val r = request()
         assertArrayEquals(trimmed(5000), r.render(5000, 1000, entered + 1000, two, 0))
         assertArrayEquals(trimmed(200), r.render(200, 40, entered + 1100, two, 1))
-        assertArrayEquals(original(200), request().render(200, 40))
-        val second = request()
+        assertArrayEquals(original(200), request(setup = slow).render(200, 40))
+        val second = request(setup = slow)
         second.render(5000, 1000, entered + 1000, two, 0)
         assertArrayEquals(original(200), second.render(200, 40, entered + 5700, two, 1))
         val extended = request(setup = null)
@@ -211,7 +219,7 @@ class PausePolicyTest {
         }
         assertArrayEquals(original(5000), request(rate = 1.02f).render(5000, 1000))
         assertEquals(1.0, PausePolicy(store).begin("gpu", 1f, fast, Timing(0, entered, true)).learnedRtf!!, 0.0001)
-        assertEquals(0.2, request(rate = 2f).learnedRtf!!, 0.0001)
+        assertEquals(0.4, request(rate = 2f).learnedRtf!!, 0.0001)
         assertEquals(0.2, request(scope = "compatible").learnedRtf!!, 0.0001)
     }
 
@@ -238,7 +246,8 @@ class PausePolicyTest {
         repeat(20) { r.observe(HIGH, 2400.0, 1500, 10000) }
         r.observe(HIGH, 2400.0, 9500, 10000)
         r.finish(true)
-        assertEquals(5, cache.values.single().size)
+        assertEquals(2, cache.size)
+        assertTrue(cache.values.all { it.size == 5 })
         assertEquals(0.625, request().learnedRtf!!, 0.0001)
         for (cost in listOf(2400L, 1200L)) {
             val next = request()
@@ -246,5 +255,125 @@ class PausePolicyTest {
             next.finish(true)
             assertEquals(cost / 2400.0, request().learnedRtf!!, 0.0001)
         }
+    }
+
+    @Test fun defaultUsesOrdinaryTrimmedSpeedEvenWhenRawSpeedLooksFast() {
+        val sentence = silence(300) + speech(1250) + silence(200)
+        val r = request(null)
+        // 1750 ms raw in 1500 ms, but just 1500 ms with ordinary trimming.
+        val out = r.process(PassagePause("Read.", 1f, false), sentence, entered + 1500, 1500, one, 0)
+        assertEquals(1.0, r.referenceSpeed!!, .001)
+        assertEquals(1f, r.scale)
+        assertArrayEquals(silence(50) + speech(1250) + silence(200), out)
+        val unknown = request(null, setup = null)
+        assertArrayEquals(trimmed(200), unknown.render(200, 0))
+        assertEquals(1f, unknown.scale)
+    }
+
+    @Test fun referenceLearningIgnoresCompressionAndBufferExtensions() {
+        for ((generation, expected) in listOf(100L to 1645, 1500L to 2040, 1750L to 2060)) {
+            cache.clear()
+            repeat(3) {
+                val r = request(null, entered + if (generation == 100L) 60_000 else 1000)
+                val p = PassagePause("Read.", 1f, false)
+                val out = r.process(p, passage(), entered + generation, generation, one, 0)
+                assertEquals(1750L * 24, p.referenceSamples)
+                assertEquals(expected, out.size / 24)
+                r.observe(HIGH, 2000.0, generation, 10_000, p.referenceSamples / 24.0)
+                r.finish(true)
+            }
+            val reset = PausePolicy(store).begin("gpu", 1f, null, Timing(0, entered, false))
+            reset.render(200, 100)
+            assertEquals(1750.0 / generation, reset.referenceSpeed!!, .001)
+            assertEquals(generation / 2000.0, reset.learnedRtf!!, .001)
+        }
+    }
+
+    @Test fun compressionHysteresisUsesOnlyAcceptedRequestsAndTheSameReader() {
+        fun scale(ms: Int, accepted: Boolean = true, caller: Int = 0): Float {
+            val r = policy.begin("gpu", 1f, null, Timing(0, entered, false), caller)
+            r.process(PassagePause("Read.", 1f, false), speech(ms), entered + 2000, 2000, one, 0)
+            r.finish(accepted)
+            return r.scale
+        }
+        assertEquals(1f, scale(2159))
+        assertEquals(.85f, scale(2160, false))
+        assertEquals(1f, scale(2120))
+        assertEquals(.85f, scale(2160))
+        assertEquals(1f, scale(2120, false, 1))
+        assertEquals(.85f, scale(2100))
+        assertEquals(1f, scale(2099))
+    }
+
+    @Test fun fastHeadingBypassesOpeningProtectionButNotARealDeadlineMiss() {
+        val ultra = SpeechSample(15_000, 1000)
+        for (flag in listOf(null, true, false)) {
+            for (until in listOf(0L, entered + 501, entered + 60_000)) {
+                val r = request(flag, until, ultra)
+                val out = r.render(200, 500)
+                assertEquals(.85f, r.scale)
+                assertArrayEquals(trimmed(200), out)
+            }
+        }
+        val late = request(null, entered + 400, ultra)
+        assertArrayEquals(original(200), late.render(200, 500))
+        late.finish(true)
+        val recovered = request(null, entered + 5000, ultra)
+        assertArrayEquals(trimmed(200), recovered.render(200, 500))
+        assertEquals(.85f, recovered.scale)
+    }
+
+    @Test fun preserveFullPowerCapabilityWhenLowIsDeliberate() {
+        val r = request(null, entered + 8000, SpeechSample(15_000, 1000))
+        assertEquals(2000L, r.lowReserveMs())
+        r.process(PassagePause("Read.", 1f, false), passage(), entered + 3000, 3000, one, 0, LOW)
+        assertEquals(.85f, r.scale)
+        assertEquals(15.0, r.referenceSpeed!!, .001)
+        assertEquals(0L, request(setup = SpeechSample(1000, 1000)).lowReserveMs())
+        val late = request(null, entered + 1000, fast)
+        late.process(PassagePause("Read.", 1f, false), passage(), entered + 3000, 3000, one, 0, LOW)
+        assertFalse(late.trim)
+    }
+
+    @Test fun liveSlowdownOverridesOptimisticHistory() {
+        val learner = request()
+        repeat(3) { learner.observe(HIGH, 6000.0, 400, 10_000, 5500.0) }
+        learner.finish(true)
+        val r = request(null, entered + 5800)
+        r.process(PassagePause("Read.", 1f, false), speech(2000), entered + 2000, 2000, one, 0)
+        assertEquals(1.0, r.referenceSpeed!!, .001)
+        assertEquals(1.2f, r.scale)
+    }
+
+    @Test fun oneDecisionForEveryNativeBlockAndOnlyDeliveredAudioCounts() {
+        val r = request(true)
+        val p = PassagePause("Read.", 1f, false)
+        val first = r.process(p, passage(), entered + 100, 100, two, 0)
+        val next = r.process(p, passage(), entered + 200, 100, two, 0)
+        assertEquals(.85f, r.scale)
+        assertEquals(3615, (first.size + next.size) / 24)
+        assertEquals(3750L * 24, p.referenceSamples)
+        r.render(200, 40, entered + 300, two, 1)
+        assertEquals(3615 - 200 + 360 - 72.0, r.reserveMs!!, .001)
+    }
+
+    @Test fun exactProjectedBoundariesUseReferenceSpeed() {
+        // At 1.2x the next 30 s add exactly six seconds of cover.
+        for ((remaining, expected) in listOf(3999L to 1.1f, 4000L to 1f, 9000L to 1f, 9001L to .85f)) {
+            val now = entered + 2000
+            val r = request(null, now + remaining)
+            r.process(PassagePause("Read.", 1f, false), speech(2400), now, 2000, one, 0)
+            assertEquals(remaining + 6000.0, r.projectedMs!!, .001)
+            assertEquals(expected, r.scale)
+            assertEquals(remaining > 9000L, r.trim)
+        }
+    }
+
+    @Test fun historyFromAnOlderBuildCannotEnableCompressionByItself() {
+        cache["gpu:10"] = listOf(10.0, 10.0, 10.0)
+        val r = request(null, setup = null)
+        assertEquals(.1, r.learnedRtf!!, .001)
+        assertArrayEquals(trimmed(200), r.render(200, 60))
+        assertEquals(1f, r.scale)
     }
 }

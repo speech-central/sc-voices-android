@@ -1,6 +1,6 @@
 # SC Buffer Lab 2
 
-Standalone Android client for the minified SC Kokoro 1.0.11 preview (120). It updates the earlier Energy Check app if the signing certificate matches. The simulator is outside all engine variants. It asks for notification permission so that progress and completion can appear while the screen is off.
+Standalone Android client for the minified SC Kokoro 1.0.12 preview (121). It updates the earlier Energy Check app if the signing certificate matches. The simulator is outside all engine variants. It asks for notification permission so that progress and completion can appear while the screen is off.
 
 ## Tablet test
 
@@ -19,6 +19,7 @@ All times use milliseconds. Each request shows the initial budget, total file ti
 - `LOW>LOW` means the driver accepted the LOW request. `LOW>HIGH` indicates fallback. HIGH means the ordinary default path. No row proves a clock speed.
 - `left` on a chunk is time remaining at dispatch. `need` combines the estimate for the remaining request and the safety reserve. Zero means the policy returned before estimating.
 - `gen` measures generation to the last PCM, excluding Android delivery time. `pcmAt` measures from engine request entry to the first PCM of this chunk. `retry` marks a recovery.
+- `referenceSpeed` reports the speed used for the pause decision. `scale` and `trim` identify the selected pause treatment. `cadence` indicates that the extra reserve needed for steady narration kept this chunk out of LOW.
 - `off`, `lock` and `interactive` describe dispatch. `saving` is the battery preference checked for eligible requests. `thermalFallback` indicates the thermal latch. A screen wake never stops the run.
 - `gaps` and `gapMs` describe simulated playback starvation in the ten-request read phase. Deliberately expired control requests do not count. `invalidLOW` counts accepted LOW reports that violate the deadline or state check. Missing replies, size changes, screen transitions and fallbacks warrant review.
 

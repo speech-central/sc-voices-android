@@ -1,3 +1,11 @@
+# SC Kokoro 1.0.12 (121)
+
+- Measure speed using ordinary trimmed audio so shorter or longer pauses cannot bias the next decision.
+- On fast devices shorten eligible long internal and sentence-ending pauses to about 85% while retaining the usual leading trim. Leave short pauses, speech rate and pitch alone.
+- Use reference speed and playback reserve together for opening and buffered requests. Keep short headings responsive on fast devices and preserve the full range of recovery options near real time.
+- Prefer the faster power mode when LOW would leave too little reserve for the current cadence. Keep thermal and deadline safeguards.
+- See [the decision table](README.md#adaptive-decision-table) and [device checks](TEST_FIRST.md#adaptive-pause-checks).
+
 # SC Kokoro 1.0.11 (120)
 
 - Use the playback deadline for adaptive pauses even when the client omits `standalone`. With either Boolean value and no deadline, estimate the opening reserve from audio duration and generation speed. With neither signal, trim eligible pauses.

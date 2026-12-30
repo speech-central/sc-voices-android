@@ -15,6 +15,7 @@ internal object PreviewReport {
         params: Bundle, packageName: String, index: Int, count: Int,
         state: BufferPolicy.State, decision: BufferPolicy.Decision, applied: EnergyPreference,
         remaining: Long, generated: Long, audioMs: Long, firstPcmMs: Long, retried: Boolean,
+        reading: PausePolicy.Request?,
     ) {
         runCatching {
             val reply = params.getParcelable<ResultReceiver>("$packageName:preview-report") ?: return
@@ -22,7 +23,8 @@ internal object PreviewReport {
                 " left=$remaining need=${decision.predictedMs}+${decision.reserveMs}" +
                 " gen=$generated audio=$audioMs pcmAt=$firstPcmMs" +
                 " off=${state.displayOff} lock=${state.locked} interactive=${state.interactive}" +
-                " saving=${state.saving} thermalFallback=${state.severe} retry=$retried"
+                " saving=${state.saving} thermalFallback=${state.severe} retry=$retried" +
+                " referenceSpeed=${reading?.referenceSpeed} scale=${reading?.scale} trim=${reading?.trim}"
             reply.send(applied.code, Bundle().apply {
                 putString("row", row)
                 putInt("requested", decision.mode.code)

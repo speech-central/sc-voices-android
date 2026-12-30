@@ -149,7 +149,11 @@ internal class BufferPolicy(private val store: Store? = null) {
         durationKey?.let { k -> store?.read(k)?.forEach(history.msPerUnit::add) }
     }
 
-    fun decide(state: State, until: Long, now: Long, work: Work, i: Int, forcedHigh: Boolean = false): Decision {
+    @JvmOverloads
+    fun decide(
+        state: State, until: Long, now: Long, work: Work, i: Int,
+        forcedHigh: Boolean = false, lowReserveMs: Long = 0L,
+    ): Decision {
         if (forcedHigh) return Decision(HIGH, "setup-or-retry")
         if (state.interactive && state.spokenFeedback) return Decision(HIGH, "accessibility")
         val fallback = if (state.severe) NORMAL else HIGH
@@ -191,9 +195,10 @@ internal class BufferPolicy(private val store: Store? = null) {
         val reason = when {
             chunk > 30_000 -> "long-chunk"
             predicted + reserve > available -> "buffer"
+            predicted + lowReserveMs > available -> "cadence"
             else -> "fits"
         }
-        return Decision(if (reason == "fits") LOW else fallback, reason, predicted, reserve, chunk)
+        return Decision(if (reason == "fits") LOW else fallback, reason, predicted, maxOf(reserve, lowReserveMs), chunk)
     }
 
     /** Call only on a completed chunk. Include final delivery when judging a miss. */

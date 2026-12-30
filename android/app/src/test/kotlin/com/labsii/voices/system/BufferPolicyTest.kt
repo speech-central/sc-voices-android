@@ -263,4 +263,19 @@ class BufferPolicyTest {
         q.transfer("b",timed)
         assertEquals("calibrating", timed.decide(asleep,ample,now,work,0).reason)
     }
+
+    @Test fun avoidLowBeforeLosingCadenceWithoutOverridingThermalFallback() {
+        val p = trained(3)
+        val ampleDecision = p.decide(asleep, ample, now, work, 0)
+        val justFits = now + ampleDecision.predictedMs + ampleDecision.reserveMs
+        assertEquals(LOW, p.decide(asleep, justFits, now, work, 0).mode)
+        val reserve = ampleDecision.reserveMs + 1
+        val d = p.decide(asleep, justFits, now, work, 0, lowReserveMs = reserve)
+        assertEquals(HIGH, d.mode)
+        assertEquals("cadence", d.reason)
+        assertEquals(reserve, d.reserveMs)
+        assertEquals(LOW, p.decide(asleep, justFits + 1, now, work, 0, lowReserveMs = reserve).mode)
+        assertEquals(NORMAL, p.decide(asleep.copy(severe = true), ample, now, work, 0,
+            lowReserveMs = ample - now).mode)
+    }
 }
