@@ -36,6 +36,27 @@ class PausePolicyTest {
         work: BufferPolicy.Work = one, index: Int = 0,
     ) = process(PassagePause("Wait,", 1f, false), original(ms), at, cost, work, index)
 
+    @Test fun originalPreservesEveryBlockAndLeavesRegularRequestsAdaptive() {
+        for (timing in listOf(Timing(0, entered, false), Timing(0, entered, true),
+                Timing(entered + 800, entered, false), Timing(entered + 30000, entered, false))) {
+            for (sample in listOf(fast, slow)) {
+                val reading = policy.begin("gpu", 1f, sample, timing, originalPauses = true)
+                for (i in 0..1) {
+                    val pause = PassagePause("Wait,", 1f, false)
+                    repeat(2) {
+                        val expected = passage(400)
+                        val result = reading.process(pause, expected.copyOf(), entered + 500, 500, two, i)
+                        assertArrayEquals(expected, result)
+                        assertFalse(reading.trim)
+                        assertEquals(1f, reading.scale, 0f)
+                    }
+                }
+                reading.finish(true)
+            }
+        }
+        assertArrayEquals(trimmed(500), request(flag = null).render(500, 100))
+    }
+
     @Test fun neitherSignalAlwaysTrimsEvenOnSlowHardware() {
         assertEquals(DEFAULT, Timing(0, entered, false).source)
         val r = request(null, setup = slow)

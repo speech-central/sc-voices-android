@@ -111,7 +111,8 @@ class AdrenoTtsService : TextToSpeechService() {
                 fun usable(v: KokoroVoiceSpec) =
                     KokoroModelManager.isVoiceInstalled(app, v) &&
                         KokoroModelManager.hasPronunciation(app, v.locale.language)
-                val hint = KokoroVoices.all.firstOrNull { it.id == saved.defaultVoiceId && usable(it) }
+                val preloadId = if (saved.defaultVoiceId == "af_heart_original") "af_heart" else saved.defaultVoiceId
+                val hint = KokoroVoices.all.firstOrNull { it.id == preloadId && usable(it) }
                     ?: KokoroVoices.all.firstOrNull(::usable) ?: return@launch
                 session.preload(saved.workerMode, saved.generator.effective, hint)
             } catch (cancelled: CancellationException) {
@@ -326,7 +327,7 @@ class AdrenoTtsService : TextToSpeechService() {
                 val scope = "${current.mode.id}:${current.profile.id}"
                 baselineKey = "$device:$scope:${voice.id}"
                 pauseRequest = pausePolicy.begin("${Build.FINGERPRINT}:$device:$scope", speechRate,
-                    saved.sample, timing, request.callerUid)
+                    saved.sample, timing, request.callerUid, originalPauses = voice.originalPauses)
                 if (until > 0L) {
                     policy.selectDynamic(scope, voice.id, device?.let { "${Build.FINGERPRINT}:$it" }, speechRate, pitch)
                     warmup.transfer(baselineKey, policy)
@@ -371,7 +372,7 @@ class AdrenoTtsService : TextToSpeechService() {
                     }
                     if (!current.cancelled.get()) {
                         val pcm = reading?.process(pause, result.samples, audioArrivedMs, blockGenerationMs, work, i, decision.mode)
-                            ?: pause.process(result.samples)
+                            ?: pause.process(result.samples) { !voice.originalPauses }
                         if (debug != null && reading != null) {
                             Log.i(TAG, "KOKORO_PAUSE id=${current.id} chunk=$chunkIndex source=${timing.source} " +
                                 "trim=${reading.trim} reserveMs=${reading.reserveMs?.toLong()} " +

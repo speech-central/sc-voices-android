@@ -36,13 +36,13 @@ internal class PausePolicy(private val store: BufferPolicy.Store) {
         return (speeds[(speeds.size - 1) / 2] + speeds[speeds.size / 2]) / 2
     }
 
-    fun begin(scope: String, rate: Float, setup: SpeechSample?, timing: Timing, caller: Int = 0): Request {
+    fun begin(scope: String, rate: Float, setup: SpeechSample?, timing: Timing, caller: Int = 0, originalPauses: Boolean = false): Request {
         val key = "$scope:${(rate * 10).roundToInt()}"
         val reader = "$caller:$key"
         // Setup is recorded at 1x. Old raw-only history cannot certify compression.
         val initial = setup?.speed?.div(rate.toDouble())?.takeIf { it > 0 && it.isFinite() }
         val rawSpeed = median(key) ?: initial
-        return Request(key, reader, rate, timing, rawSpeed?.let { 1.0 / it }, median("ref:$key"), initial)
+        return Request(key, reader, rate, timing, rawSpeed?.let { 1.0 / it }, median("ref:$key"), initial, originalPauses)
     }
 
     inner class Request(
@@ -53,6 +53,7 @@ internal class PausePolicy(private val store: BufferPolicy.Store) {
         val learnedRtf: Double?,
         private val learnedReference: Double?,
         private val initial: Double?,
+        private val originalPauses: Boolean,
     ) {
         private val pending = ArrayDeque<Pair<Double, Double>>()
         private var playableUntilMs = timing.untilMs.toDouble()
@@ -172,7 +173,7 @@ internal class PausePolicy(private val store: BufferPolicy.Store) {
                         speed >= 2.0 -> Action.TRIM
                         else -> cap(Action.EXTEND_30, speed)
                     }
-                    action = stabilize(target, limit)
+                    action = if (originalPauses) Action.PRESERVE else stabilize(target, limit)
                 }
                 when (action) {
                     Action.COMPRESS -> PassagePause.Edges.COMPRESS
@@ -202,7 +203,7 @@ internal class PausePolicy(private val store: BufferPolicy.Store) {
 
         fun finish(accepted: Boolean) {
             if (!accepted) return
-            if (decidedIndex >= 0) {
+            if (!originalPauses && decidedIndex >= 0) {
                 val last = prior
                 previous = when {
                     last != null && action == last.level && peak < last.level && last.comfortable < 2 ->

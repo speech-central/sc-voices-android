@@ -15,11 +15,12 @@ import java.util.Locale
 
 internal data class InstalledKokoroVoice(
     val spec: KokoroVoiceSpec,
+    val originalPauses: Boolean = false,
 ) {
-    val id: String get() = spec.id
-    val displayName: String get() = "Kokoro ${spec.displayName}"
+    val id: String get() = if (originalPauses) "af_heart_original" else spec.id
+    val displayName: String get() = if (originalPauses) "Kokoro Heart (Original)" else "Kokoro ${spec.displayName}"
     val locale: Locale get() = spec.locale
-    val voiceName: String get() = spec.voiceName
+    val voiceName: String get() = id
     val voicePackPath: String get() = spec.localPath
     val phonemizerVoice: String get() = spec.phonemizerVoice
 }
@@ -51,7 +52,11 @@ internal class InstalledKokoroVoiceCatalog(private val context: Context) {
             KokoroVoices.all
                 .filter { it.locale.language in ready }
                 .filter { KokoroModelManager.isVoiceInstalled(context, it) }
-                .map(::InstalledKokoroVoice)
+                .flatMap { spec ->
+                    val base = InstalledKokoroVoice(spec)
+                    if (spec.id == "af_heart") listOf(base, base.copy(originalPauses = true))
+                    else listOf(base)
+                }
         } else {
             emptyList()
         }

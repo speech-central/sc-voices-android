@@ -11,7 +11,7 @@ SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, It
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
 
-The application and Android TTS engine are named **SC Kokoro**. Version **1.0.12** uses Android version code **121** and the package ID `com.labsii.voices`.
+The application and Android TTS engine are named **SC Kokoro**. Version **1.0.13** uses Android version code **122** and the package ID `com.labsii.voices`.
 
 Reading apps can supply a [playback deadline](docs/ENERGY.md) when buffering in the background. On supported GPUs SC Kokoro can then reduce power use during locked, screen-off listening. The engine automatically chooses the performance hint. The default is HIGH.
 
@@ -161,7 +161,7 @@ This staging is also a Gradle build task, so **Build APK** in Android Studio and
 The neutral OpenCL loader resolves the installed device driver at runtime.
 No vendor driver is copied from a build phone or redistributed in the APK.
 
-Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.12**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
+Use `./build_android.sh preview` for a locally signed, minified test APK named **SC Kokoro 1.0.13**. It uses the release settings and an independent package ID so it can coexist with the Play Store app. The default debug variant is named **SC Kokoro Debug**. See [TEST_FIRST.md](TEST_FIRST.md) for the device checks.
 
 ### Release builds and signing
 
@@ -274,6 +274,9 @@ the exact scope. Third-party names and marks remain the property of their
 respective owners.
 
 ## Adaptive pauses
+
+Select **Heart (Original)** (`af_heart_original`) for untrimmed audio. It uses the same pack as Heart and preserves leading, internal and trailing silence at 1.0× for every chunk, including timed playback. Speech rate and pitch still apply. For benchmarks record the voice ID, rate, pitch, generated audio duration and synthesis time. Retained silence counts toward audio duration.
+
 
 SC Kokoro chooses pause timing per text chunk. The requested speech rate and pitch remain unchanged. A scale of 0.85× shortens eligible silences by about 15%. A scale of 1.3× extends eligible internal silences by 30%. Both refer to the duration of the pause itself.
 

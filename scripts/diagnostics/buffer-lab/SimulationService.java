@@ -106,12 +106,12 @@ public final class SimulationService extends Service {
             line("SC Buffer Lab 2 • "+(plan.wakeTest?"wake":"buffer")+" • "+Build.MODEL+" Android "+Build.VERSION.RELEASE+" API "+Build.VERSION.SDK_INT);
             PackageInfo info;
             try { info=getPackageManager().getPackageInfo(ENGINE,0); }
-            catch(PackageManager.NameNotFoundException e){end("Install SC Kokoro 1.0.12 first.");return START_NOT_STICKY;}
-            if(info.getLongVersionCode()!=121 || !"1.0.12".equals(info.versionName)){
-                end("Expected preview build 121. Found "+info.versionName+" / "+info.getLongVersionCode());
+            catch(PackageManager.NameNotFoundException e){end("Install SC Kokoro 1.0.13 first.");return START_NOT_STICKY;}
+            if(info.getLongVersionCode()!=122 || !"1.0.13".equals(info.versionName)){
+                end("Expected preview build 122. Found "+info.versionName+" / "+info.getLongVersionCode());
                 return START_NOT_STICKY;
             }
-            line(ENGINE+" 1.0.12 (121) • Heart 1× • "+powerState());
+            line(ENGINE+" 1.0.13 (122) • Heart 1× • "+powerState());
             line("ms • file to done / first client PCM if available • requested>applied • need=remaining prediction+reserve • pcmAt=from engine entry");
             line("Silent file synthesis. Virtual playback. No battery or clock measurements.");
             main.postDelayed(timeout,30_000);
@@ -134,7 +134,7 @@ public final class SimulationService extends Service {
             Voice heart=null;
             for(Voice v:tts.getVoices())if("af_heart".equals(v.getName()) && Locale.US.equals(v.getLocale()))heart=v;
             if(heart==null || tts.setVoice(heart)!=TextToSpeech.SUCCESS || tts.setSpeechRate(1f)!=0 || tts.setPitch(1f)!=0){
-                end("Heart unavailable. Complete setup in SC Kokoro 1.0.12.");return;
+                end("Heart unavailable. Complete setup in SC Kokoro 1.0.13.");return;
             }
             tts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
                 @Override public void onStart(String id){}

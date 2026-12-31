@@ -1,3 +1,7 @@
+# SC Kokoro 1.0.13 (122)
+
+- Added Heart (Original), `af_heart_original`. It shares Heart’s voice pack and keeps all pauses and audio edges at 1.0× silence scale. Regular Heart remains the default.
+
 # SC Kokoro 1.0.12 (121)
 
 - Measure speed using ordinary trimmed audio so shorter or longer pauses cannot bias the next decision.
