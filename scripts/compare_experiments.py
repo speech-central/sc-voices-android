@@ -42,7 +42,8 @@ def summarize(engine, rounds):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
-    parser.add_argument("--voice", default="af_heart")
+    parser.add_argument("--voice", default="af_heart_original",
+                        help="control voice (default: %(default)s). Use af_heart for legacy reports.")
     args = parser.parse_args()
     base = args.voice
     prefix = base + "__experimental_"

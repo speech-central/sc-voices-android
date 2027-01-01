@@ -120,7 +120,7 @@ and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
 
 ## Experiments and benchmarks
 
-See [Experimental builds and benchmarking](docs/EXPERIMENTS.md) for TTSBenchmark voice IDs, the optimized preview workflow, a JSON comparison tool and the first Heart silence scaling results.
+Use **Heart (Original)** (`af_heart_original`) as the experimental control so adaptive pause processing cannot change the comparison. Successful features apply across compatible devices by default. See [Experimental builds and benchmarking](docs/EXPERIMENTS.md) for voice IDs, device coverage, exceptions and the JSON comparison tool.
 
 ## Build
 

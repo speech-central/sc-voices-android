@@ -1,6 +1,8 @@
 # SC Kokoro 1.0.13 (122)
 
-n## Heart (Original)
+## Heart (Original)
+
+For [experimental voice comparisons](docs/EXPERIMENTS.md), select Heart (Original) and each `af_heart_original__experimental_<variant>` in TTSBenchmark. Verify the requested implementation ran and both sides preserved pauses unless pause handling is the variable under test.
 
 Select `af_heart_original` in Android and as the app default. Test a multi-chunk passage with and without a playback deadline. Check debug logs for trim=false and scale=1.0 throughout. Switch to `af_heart` and confirm adaptive timing resumes without a new download.
 
