@@ -10,6 +10,9 @@
 #include "opencl_context.h"
 #include "debug_utils.h"
 #include "profiler.h"
+#ifdef NNOPT_USE_FP16
+#include "parallel_norm.h"
+#endif
 
 #include <CL/cl.h>
 #include <cstdint>
@@ -138,6 +141,10 @@ extern "C" int prim_layernorm(OpenCLContext& cl_ctx,
                               cl_mem y,
                               int M, int N, float eps) {
     if (!ensure_built(cl_ctx)) return -1;
+#ifdef NNOPT_USE_FP16
+    if (synthesis::parallelNorm(cl_ctx.context(),cl_ctx.device(),queue,M,N,x,gamma,beta,y,eps))
+        return 0;
+#endif
     cl_int err = CL_SUCCESS;
     err |= clSetKernelArg(g_k_layernorm, 0, sizeof(cl_mem), &x);
     err |= clSetKernelArg(g_k_layernorm, 1, sizeof(cl_mem), &gamma);

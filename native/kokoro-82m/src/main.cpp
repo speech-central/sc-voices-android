@@ -525,9 +525,11 @@ int main(int argc, char** argv) {
             if (clGetDeviceInfo(device,CL_DEVICE_EXTENSIONS,count,ext.data(),nullptr)!=CL_SUCCESS)
                 ext.clear();
         }
+        const bool ordinary=reading && record && !std::strcmp(record,"0") && probe && !std::strcmp(probe,"off");
+        const auto normMode=synthesis::selectNorm(ordinary,ext);
         synthesis::plan=synthesis::select(cl_ctx.device_name(),ext,
             profile && !std::strcmp(profile,"precise"),
-            reading && !ext.empty() && record && !std::strcmp(record,"0") && probe && !std::strcmp(probe,"off"));
+            ordinary && !ext.empty());
         if (diagnostics) {
             const auto p=synthesis::plan;
             std::fprintf(stderr,"KOKORO_PLAN %s\n", p.dot() ? (p.khr ? "DOT8-KHR" : "DOT8-FP16") :
@@ -666,6 +668,7 @@ int main(int argc, char** argv) {
                 // A request may split into several graphs and retry a smaller
                 // graph. Pitch and decoder numbering belong to one attempt.
                 synthesis::graph = {};
+                synthesis::graph.norm = normMode;
                 synthesis::graph.trace = diagnostics;
                 synthesis::graph.pitch = reading ? std::clamp(command.pitch,.76f,1.24f) : 1.f;
                 try { rc = model.forward_graph(ids, style, pcm, command.model_rate); }
@@ -707,6 +710,7 @@ int main(int argc, char** argv) {
                                     "packed=%d tuned=%d workspaces=%d nativePitch=%d",
                         dispatch.bertTiles,dispatch.decoderTiles,dispatch.dotMatrices,dispatch.dotConvs,
                         dispatch.rolling,dispatch.packs,dispatch.tuned,dispatch.workspaces,int(dispatch.shifted));
+                    nnopt_tts_stage("norm local=%d subgroup=%d", dispatch.normLocal, dispatch.normSubgroup);
                     nnopt_tts_stage("graph_end rc=%d scratch=%zu", rc, nnopt_gen_scratch_retained_bytes());
                 }
                 if (rc == -2 || nnopt_tts_cancelled()) { cancelled = true; break; }
