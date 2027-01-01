@@ -40,7 +40,17 @@ inline Plan select(const std::string& gpu, const std::string& extensions,
     return {Route::Texture};
 }
 inline thread_local Plan plan;
+// Independent of vendor-specific matrix routing and generator precision.
+enum class NormMode { Serial, Local, Subgroup };
+inline NormMode selectNorm(bool reading, const std::string& extensions) {
+    if (!reading) return NormMode::Serial;
+    const auto tokens=std::string(" ")+extensions.c_str()+" ";
+    return tokens.find(" cl_khr_subgroups ")!=std::string::npos
+        ? NormMode::Subgroup : NormMode::Local;
+}
 struct Graph {
+    NormMode norm=NormMode::Serial;
+    int normLocal=0, normSubgroup=0;
     bool bert = false, decoder = false, shifted = false;
     bool trace = false;
     int bertTiles=0, decoderTiles=0, dotMatrices=0, dotConvs=0;

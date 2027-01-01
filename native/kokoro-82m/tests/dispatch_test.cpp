@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Actual production dispatchers linked to a small in-order OpenCL test double.
 #include "matrix_dispatch.h"
+#include "ops/parallel_norm.h"
 #include "ops/texture_conv.h"
 #include "ops/precise_conv.h"
 #include "ops/inverse_table.h"
@@ -13,6 +14,7 @@
 struct _cl_kernel { std::string name; };
 struct _cl_program { std::string options; };
 struct _cl_mem {};
+static bool rejectNextNorm=false;
 static int builds=0,interleaves=0;
 static bool rejectBuild=false,rejectArgs=false,rejectLaunch=false;
 static size_t lastX=0,lastY=0;
@@ -48,6 +50,11 @@ cl_kernel clCreateKernel(cl_program,const char* name,cl_int* rc) {
 cl_int clSetKernelArg(cl_kernel,cl_uint,size_t,const void*) { return rejectArgs ? -1 : 0; }
 cl_int clEnqueueNDRangeKernel(cl_command_queue,cl_kernel k,cl_uint dim,const size_t*,
         const size_t* g,const size_t* l,cl_uint,const cl_event*,cl_event* event) {
+    if (k->name=="norm768") {
+        if (rejectNextNorm) { rejectNextNorm=false; return -1; }
+        assert(!event && dim==1 && g[0]==64*13 && l && l[0]==64);
+        return rejectLaunch ? -1 : 0;
+    }
     assert(!event && dim==2 && g[0]>0 && g[1]>0);
     if (l) {
         lastX=l[0]; lastY=l[1];
@@ -171,5 +178,41 @@ int main() {
         precise_conv::inverse(spectrum,result);
         for (size_t i=0;i<result.size();i++) assert(std::abs(reference[i]-result[i])<1e-10);
     }
+    const std::string sg="cl_khr_fp16 cl_khr_subgroups";
+    assert(selectNorm(false,sg)==NormMode::Serial);
+    assert(selectNorm(true,"")==NormMode::Local);
+    assert(selectNorm(true,sg+"_extra")==NormMode::Local);
+    assert(selectNorm(true,sg)==NormMode::Subgroup);
+    graph={};
+    graph.trace=true;
+    auto norm=[](int width=768) {
+        return parallelNorm(nullptr,nullptr,nullptr,13,width,nullptr,nullptr,nullptr,nullptr,1e-12f);
+    };
+    const int normBuilds=builds;
+    graph.bert=true;
+    assert(!norm());
+    graph.norm=NormMode::Subgroup;
+    assert(!norm(128));
+    graph.bert=false;
+    assert(!norm() && builds==normBuilds);
+    graph.bert=true;
+    rejectBuild=true;
+    NormKernel rejected;
+    assert(!rejected.run(nullptr,nullptr,nullptr,false,13,nullptr,nullptr,nullptr,nullptr,1e-12f));
+    rejectBuild=false;
+    assert(!rejected.run(nullptr,nullptr,nullptr,false,13,nullptr,nullptr,nullptr,nullptr,1e-12f));
+    assert(builds==normBuilds+1);
+    assert(norm() && graph.normSubgroup==1);
+    graph.norm=NormMode::Local;
+    assert(norm() && graph.normLocal==1);
+    graph.norm=NormMode::Subgroup;
+    rejectNextNorm=true;
+    assert(norm() && graph.normLocal==2 && graph.normSubgroup==1);
+    assert(norm() && graph.normLocal==3 && graph.normSubgroup==1);
+    rejectArgs=true;
+    assert(!norm());
+    rejectArgs=false;
+    assert(!norm() && builds==normBuilds+3);
+    std::cout<<"LayerNorm routing, rejection and cache passed\n";
     std::cout<<"Reading plans, matrix and convolution dispatch, cache, rejection and inverse passed\n";
 }

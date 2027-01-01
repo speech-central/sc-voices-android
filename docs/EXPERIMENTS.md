@@ -46,6 +46,15 @@ Keep runtime capability checks and safe production fallbacks. If a requested exp
 - Warm each path comparably and rotate order across passes. Inspect per-pass variation and short versus long sentences. For energy comparisons, use a controlled workload with comparable starting temperatures and cooldowns. A serial timing report alone cannot establish energy savings.
 - Export the JSON. For quality checks listen to matched samples, especially boundaries, breaths, consonants and long passages. When the report contains no WAVs, obtain audio separately. Avoid committing private test text or recordings.
 
+## Choose a comparison
+
+1. **Screen with Fast.** Repeat short comparisons in both orders. This is often enough to reject a clear regression or prioritize candidates on a slow device. Record the actual request count and corpus. A few sentences can overstate or hide a gain.
+2. **Confirm with Quick** when practical for a close decision, a surprising gain or a change that might depend on sentence length. Include short and long requests. If a long run crosses a performance transition, repeat shorter balanced blocks after the device recovers.
+3. **Read passes chronologically.** Check the same requests across passes and look for abrupt changes that persist into the next voice. A thermal status of None cannot rule out changing device speed. Timing alone cannot prove throttling. Report the full run, flag affected comparisons and repeat with reversed order. Avoid selecting only the fastest pass.
+4. **Measure the incremental gain.** Compare the best individual variant directly with the combination and with other contenders on the same device and build. Separate wins over the original do not establish that optimizations add up. When differences are within normal variation, favor the simpler implementation with better output consistency.
+
+For example, on an SM-S948U with TTSBenchmark 0.1.16, English 1 and the OpenCL 2 preview, Norm beat Softmax by 4.6% in pooled generation throughput over three two-request Fast runs. Its advantage was 0.8% across two eight-request Quick passes. Both favored Norm, but only the broader test included the longer inputs. These are comparisons against Softmax. They do not estimate the gain over the original.
+
 ## Read a result
 
 Compare wall time for identical input, generation words per minute, generated duration, time to first audio, time to first speech and the distribution of completion times. Check quality, thermal and energy effects separately. A change that lengthens playback can buy the next request more time even when the device processes exactly the same number of words per second.
@@ -58,6 +67,10 @@ Compare wall time for identical input, generation words per minute, generated du
 | Multiplier excluding edges | Sum of duration minus leading and trailing silence / wall seconds |
 | Net playback time gained relative to baseline | Change in audio seconds minus change in wall seconds |
 
+For engine speed, prioritize **generation WPM (GWPM)** or wall time for identical text. Report RTF and playback multiplier alongside them. Keep serial synthesis, reconnect latency and long-form delivery separate.
+
+Check duration **per matched request**. Report mean and maximum absolute changes in milliseconds and inspect the largest differences. A +125 ms change and a −125 ms change cancel in the total. Repeat the same text to distinguish stable shifts from run-to-run variation. Preserving pauses removes adaptive trimming as a variable, but model arithmetic can still change predicted durations. Compare matched audio before drawing conclusions about audible quality.
+
 Use ratios of totals. Separate leading, trailing and internal silence. An average above 1× cannot establish gap-free playback or guarantee the next file will arrive in time. Validate under the real controller with its deadlines and measure underruns.
 
 For compatible Versions serial JSON, use the standard-library reader from the repository root.
@@ -66,7 +79,13 @@ For compatible Versions serial JSON, use the standard-library reader from the re
 python3 scripts/compare_experiments.py /path/to/report.json
 ```
 
-The reader defaults to `af_heart_original`. For historical regular Heart reports, add `--voice af_heart`. The reader checks matched text and passes and prints aggregates without reproducing test text. It reports first PCM from `firstMs` separately from first speech (`speechMs`). Other report schemas may need an update to the reader.
+For a direct comparison between experimental variants, select the reference by its label. For example, this command measures Softmax against Norm in a report containing those two voices.
+
+```sh
+python3 scripts/compare_experiments.py /path/to/report.json --reference norm
+```
+
+The reader prints pass positions, wall times and thermal status, plus throughput and absolute duration changes against the reference. The default control is `af_heart_original`. For historical regular Heart reports, add `--voice af_heart`. The reader checks matched text and passes and prints aggregates without reproducing test text. It reports first PCM from `firstMs` separately from first speech (`speechMs`). Other report schemas may need an update to the reader.
 
 ## First experiment — Heart silence scaling
 

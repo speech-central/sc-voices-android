@@ -6,6 +6,10 @@ For experiments, benchmarks and rollout decisions, read
 - Use **Heart (Original)** (`af_heart_original`) as the unchanged control. Advertise
   `af_heart_original__experimental_<variant>` in one optimized preview APK.
   Preserve original pauses on both sides. Keep experimental IDs out of production.
+- Screen with Fast and confirm close decisions on broader text using Quick
+  when practical. Rotate order and inspect individual passes before pooling.
+  Compare GWPM on matched text, per-request duration changes and audio quality.
+  Test combinations against the strongest individual change.
 - **A green flag is general. Exclusions must be earned.** Enable a successful
   feature across compatible devices. Use representative checks to find exceptions.
   Missing measurements and differences within timing noise are insufficient

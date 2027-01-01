@@ -1,5 +1,13 @@
 # SC Kokoro 1.0.13 (122)
 
+## Parallel BERT layer normalization
+
+Run `bash scripts/test_candidate.sh` and, with g++ 13 or newer, `python3 scripts/test_parallel_norm.py`. The latter simulates local memory and several subgroup widths on the CPU.
+
+Check a normal reading request in debug diagnostics on Adreno and a different GPU family. Each complete BERT graph has 24 eligible layers. The `norm local=… subgroup=…` counters count successful parallel launches. A sum below 24 indicates serial fallback on a completed graph. Setup and reference recovery should show zero. Check compatibility mode, switch voices, cancel a long request and read again. Confirm Android exposes no experimental aliases.
+
+Benchmark the minified build against the previous build with Heart (Original), default pitch and rate, and rotated order. Listen to matched output, especially sentences with the largest duration shifts. See [benchmarking rules](docs/EXPERIMENTS.md).
+
 ## Heart (Original)
 
 For [experimental voice comparisons](docs/EXPERIMENTS.md), select Heart (Original) and each `af_heart_original__experimental_<variant>` in TTSBenchmark. Verify the requested implementation ran and both sides preserved pauses unless pause handling is the variable under test.

@@ -7,6 +7,8 @@ Our implementation started as a fork of [a8nova/adreno-llms](https://github.com/
 
 > In our benchmark, SC Kokoro generates speech at **up to 17.8× real time across a mix of typical sentence lengths on the Samsung Galaxy S26 Ultra**. It also achieved **real-time speech generation on the Adreno 619**.
 
+For [benchmarking](#experiments-and-benchmarks) we use **Heart (Original)** (`af_heart_original`) at the default speech rate and pitch (both 1.0×). It preserves the model’s original pauses and audio edges. These settings should be in line with most published Kokoro benchmarks that use default parameters. Check the text, timing method and silence handling before comparing results.
+
 SC Kokoro installs 41 voices for English (US and UK), Spanish, French, Hindi, Italian and Brazilian Portuguese. They share one model and are available offline after setup. Use **Choose voice** to change the default narrator.
 
 **Development of SC Kokoro is funded entirely by revenue from Speech Central.** If you find SC Kokoro useful, please consider supporting [Speech Central](https://play.google.com/store/apps/details?id=com.labsiisoftware.speechcentral).
@@ -120,7 +122,7 @@ and [the screen-off capture guide](docs/SCREEN_OFF_DIAGNOSTICS.md).
 
 ## Experiments and benchmarks
 
-Use **Heart (Original)** (`af_heart_original`) as the experimental control so adaptive pause processing cannot change the comparison. Successful features apply across compatible devices by default. See [Experimental builds and benchmarking](docs/EXPERIMENTS.md) for voice IDs, device coverage, exceptions and the JSON comparison tool.
+Use **Heart (Original)** (`af_heart_original`) as the experimental control so adaptive pause processing cannot change the comparison. Compare generation words per minute (GWPM) on identical text alongside the real-time multiplier. Longer pauses can raise the multiplier without making synthesis faster. Successful features apply across compatible devices by default. See [Experimental builds and benchmarking](docs/EXPERIMENTS.md) for voice IDs, device coverage, exceptions and the JSON comparison tool.
 
 ## Build
 

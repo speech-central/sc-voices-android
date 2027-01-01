@@ -1,3 +1,7 @@
+# Unreleased
+
+- Parallelize BERT layer normalization for all voices on supported FP16 OpenCL devices, including compatibility mode. Use subgroups when available, then local memory, with the original serial kernel as fallback. Setup and reference recovery retain the original implementation.
+
 # SC Kokoro 1.0.13 (122)
 
 - Added Heart (Original), `af_heart_original`. It shares Heart’s voice pack and keeps all pauses and audio edges at 1.0× silence scale. Regular Heart remains the default.
