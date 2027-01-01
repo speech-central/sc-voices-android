@@ -4,18 +4,30 @@ Use **TTSBenchmark**, our companion Android app, to compare implementations insi
 
 ## Voice identifiers
 
-Use the exact format `<original_voice_id>__experimental_<variant>`. Both underscores before the lowercase word `experimental` matter. Use Heart (`af_heart`) unless the experiment needs another voice. Keep the original identifier and its behavior unchanged as the baseline.
+Use **Heart (Original)** (`af_heart_original`) as the unchanged control for experimental voices. Use the exact format `af_heart_original__experimental_<variant>`. Both underscores before the lowercase word `experimental` matter.
 
-For example, the first silence experiment advertised these four voices.
+For example, a preview comparing two parallel reductions advertises this group.
 
 ```text
-af_heart
-af_heart__experimental_0.8f
-af_heart__experimental_1.1f
-af_heart__experimental_1.3f
+af_heart_original
+af_heart_original__experimental_norm
+af_heart_original__experimental_softmax
 ```
 
-Here the plain voice is 1.0. Variant labels can also name algorithms, native kernels or entire processing paths. Use an explicit mapping of supported labels. An unknown variant must never silently select the baseline.
+Heart (Original) shares the `af_heart` pack. Resolve aliases to the **catalog entry** `af_heart_original` so `originalPauses` stays true. For every chunk, preserve leading, internal and trailing silence at 1.0× on both sides, with and without a deadline. If pause handling itself is under test, vary only the declared treatment. Regular Heart remains the app default and the control for production adaptive-pause checks.
+
+Use an explicit mapping of supported labels. An unknown or unavailable variant must never silently select the baseline.
+
+## Device coverage
+
+**A green flag is general. Exclusions must be earned.** Once a feature proves useful and correct, ship it by default wherever its requirements are met. Apply the same capability rules to preview discovery so untested devices can participate.
+
+1. **Define the supported range.** State the minimum capabilities for each platform. Use a generation floor when the limitation follows a generation. Enable portable paths on compatible non-Adreno GPUs by default. Gate specialized instructions on actual support. For example, a portable reduction can run on Xclipse even when an integer dot product variant cannot.
+2. **Look for exceptions.** Use a few representative checks, including the low end and a different GPU family where practical. A win on Adreno 840 and a result within noise on 619 support enabling both when compatible. Neither a neutral result nor a missing benchmark establishes harm.
+3. **Decide under uncertainty.** Give the cost of withholding a likely gain the same weight as the risk of a slowdown. Use related hardware, driver behavior and the algorithm's requirements to make an informed decision. Record what was measured, what was inferred and why.
+4. **Justify exclusions.** A reproducible material slowdown, audio defect, instability or credible technical limitation can justify an exception. Prefer a capability, driver range or platform minimum that explains the problem. Reserve model-specific exceptions for genuinely isolated faults. Record the reason and what would allow the exception to be removed.
+
+Keep runtime capability checks and safe production fallbacks. If a requested experiment cannot run, hide the unsupported variant or report the failed trial. Never count fallback timing as a successful trial of that variant.
 
 ## Implement a comparison
 
@@ -30,7 +42,7 @@ Here the plain voice is 1.0. Variant labels can also name algorithms, native ker
 
 - Follow the [build instructions](../README.md#build) and use `./build_android.sh preview`. The preview package `com.labsii.voices.preview` coexists with the production app. Use release-optimized native code and production-equivalent compilation settings. Never measure performance with an unoptimized native debug build.
 - Install `android/app/build/outputs/apk/preview/app-preview.apk`, finish setup and confirm that the baseline and all expected variants are available. A normal production candidate does not advertise these aliases.
-- In TTSBenchmark use the experimental voice comparison with the preview engine and the original voice. Confirm the full list before starting. Use the same corpus, rate and pitch throughout. Keep the device cool, power state consistent and other speech clients idle. Record the actual test profile, pass count, order, thermal state and any timeouts.
+- In TTSBenchmark select the preview engine and Heart (Original) as the reference. Confirm the full list before starting. Use the same corpus, rate and pitch throughout. Keep the device cool, power state consistent and other speech clients idle. Record the actual test profile, pass count, order, thermal state and any timeouts.
 - Warm each path comparably and rotate order across passes. Inspect per-pass variation and short versus long sentences. For energy comparisons, use a controlled workload with comparable starting temperatures and cooldowns. A serial timing report alone cannot establish energy savings.
 - Export the JSON. For quality checks listen to matched samples, especially boundaries, breaths, consonants and long passages. When the report contains no WAVs, obtain audio separately. Avoid committing private test text or recordings.
 
@@ -51,10 +63,10 @@ Use ratios of totals. Separate leading, trailing and internal silence. An averag
 For compatible Versions serial JSON, use the standard-library reader from the repository root.
 
 ```sh
-python3 scripts/compare_experiments.py /path/to/report.json --voice af_heart
+python3 scripts/compare_experiments.py /path/to/report.json
 ```
 
-The reader checks matched text and passes and prints aggregates without reproducing test text. It reports first PCM from `firstMs` separately from first speech (`speechMs`). Other report schemas may need an update to the reader.
+The reader defaults to `af_heart_original`. For historical regular Heart reports, add `--voice af_heart`. The reader checks matched text and passes and prints aggregates without reproducing test text. It reports first PCM from `firstMs` separately from first speech (`speechMs`). Other report schemas may need an update to the reader.
 
 ## First experiment — Heart silence scaling
 
@@ -73,4 +85,4 @@ The 1.3 variant gained 11.14 seconds of measured internal silence over the basel
 
 ## Promote a successful experiment
 
-Remove experimental IDs, temporary logging, unused implementations and test-only configuration before release. Integrate the successful path into ordinary synthesis. Recheck the installed voice list, default selection, setup and cancellation. Benchmark the resulting build again. For silence scaling, exercise both an ample and a tight playback budget using the [device checks](../TEST_FIRST.md#adaptive-pause-checks). With neither timing signal the engine trims edges and can shorten eligible pauses at 0.85×. A plain serial export cannot exercise adaptive expansion. Compare the same input using generation WPM as well as playable duration.
+Remove experimental IDs, temporary logging, unused implementations and test-only configuration before release. Apply the [device coverage policy](#device-coverage) when integrating the successful path into ordinary synthesis. Recheck the installed voice list, default selection, setup and cancellation. Benchmark the resulting build again. For silence scaling, exercise both an ample and a tight playback budget using the [device checks](../TEST_FIRST.md#adaptive-pause-checks). With neither timing signal the engine trims edges and can shorten eligible pauses at 0.85×. A plain serial export cannot exercise adaptive expansion. Compare the same input using generation WPM as well as playable duration.
